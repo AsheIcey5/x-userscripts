@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.5
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.5：修复「个人主页多图盖住下一条推文」——v1.6.4 的 markAncestors 遇到任意 data-testid 就停，而个人主页媒体 wrapper 带 testid（tweetPhoto 等）导致限高未解除；现改为只对布局框架 testid 停、媒体 testid 放行。v1.6.4：紧急修复主页左右侧栏消失——unclip 只解高度、不改布局模式。v1.6.3：点图片空白处走原生放大、注入下载按钮恢复自然尺寸。v1.6：纯 CSS 宫格，React 重渲染不破坏，其他脚本按钮/事件 100% 保留。
+// @version      1.6.6
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.6：彻底修复「个人主页多图盖住下一条」——① unclip 加回 position:relative + inset 复位（v1.6.4 误删，导致 absolute 媒体框不撑高）；② 新增结构无关兜底：ResizeObserver 实测宫格底部相对推文根的溢出量，动态撑高推文根，无论 X 用 absolute/relative、媒体框在第几层、带什么 testid 都能保证下一条推文被推下去。v1.6.5：markAncestors 只把布局框架 testid 当硬边界。v1.6.4：紧急修复侧栏消失——unclip 不改 display/width。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.5: 修复个人主页多图盖住下一条——markAncestors 只把布局框架 testid 当硬边界，媒体 wrapper 的 testid（tweetPhoto 等）放行，限高得以解除。1.6.4: 修复侧栏消失——unclip CSS 去掉 display/width/position/flex 只留高度属性。1.6.3: 修复点击图片误触发注入的下载按钮。1.6.2: 等高正方形格 + 清限高。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.6.6: 彻底修复个人主页盖住下一条——unclip 加回 position:relative/inset 复位；新增 ResizeObserver 实测溢出量动态撑高推文根（结构无关兜底）。1.6.5: markAncestors 只对布局框架 testid 停。1.6.4: 修复侧栏消失——unclip 去掉 display/width/position。1.6.3: 修复点击图片误触发下载按钮。1.6.2: 等高正方形格。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -193,7 +193,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.5 诊断]\n' +
+    var text = '[XWG 1.6.6 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -219,6 +219,11 @@
       '  overflow:visible !important;',
       '  contain:none !important;',
       '  aspect-ratio:auto !important;',
+      '  /* v1.6.6：加回 relative + inset 复位，让 absolute 媒体框回到文档流撑高。',
+      '     不加 display/width/flex——markAncestors 已严格锁在 article 内，绝不越界到三栏容器 */',
+      '  position:relative !important;',
+      '  top:auto !important; bottom:auto !important; left:auto !important; right:auto !important;',
+      '  inset:auto !important;',
       '}',
       '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
       '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
@@ -431,6 +436,66 @@
   //   在每张卡片上加 data-xwg-cell，由 CSS 把它们排成 grid。
   //   React 重渲染时节点始终在原父节点下，虚拟 DOM 不会去"插回"被搬走的节点，
   //   从根本上消除"闪一下只剩第一张"。事件、属性、fiber、其他脚本注入的按钮全部原样保留。
+  // ★ v1.6.6 结构无关的高度兜底：不猜 X 用 absolute 还是 relative，
+  //   直接实测宫格底部相对"推文根"的溢出量，动态撑高推文根，确保下一条推文被推下去。
+  //   这样无论媒体框是哪一层、什么定位、带什么 testid，只要宫格视觉上溢出推文，就补偿。
+  var heightRO = null;
+  function tweetRootOf(container) {
+    var el = container;
+    while (el && el !== document.body) {
+      if (el.getAttribute && (el.getAttribute('role') === 'article' || el.tagName === 'ARTICLE')) return el;
+      if (el.getAttribute && el.getAttribute('data-testid') === 'cellInnerDiv') return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+  function compensateHeight(root, container) {
+    if (!root || !container) return;
+    var cr = container.getBoundingClientRect();
+    if (!cr.height) return; // 宫格还没渲染
+    var rr = root.getBoundingClientRect();
+    var overflow = cr.bottom - rr.bottom; // 宫格底部超出推文根底部多少
+    if (overflow > 2) {
+      var need = rr.height + overflow + 4;
+      if (need > (root.__xwgMinH || 0)) {
+        root.__xwgMinH = need;
+        root.style.minHeight = need + 'px';
+      }
+    }
+  }
+  function watchHeight(container) {
+    var root = tweetRootOf(container);
+    if (!root) return;
+    container.__xwgHeightRoot = root;
+    if (typeof ResizeObserver === 'undefined') {
+      // 老浏览器兜底：定时补偿几次
+      [120, 400, 1000].forEach(function (d) { setTimeout(function () { compensateHeight(root, container); }, d); });
+      return;
+    }
+    if (!heightRO) {
+      heightRO = new ResizeObserver(function (entries) {
+        entries.forEach(function (e) {
+          var c = e.target;
+          compensateHeight(c.__xwgHeightRoot, c);
+        });
+      });
+    }
+    try { heightRO.observe(container); } catch (e) {}
+    // 首次 + 图片加载后再补一次（懒加载会让宫格高度后来才稳定）
+    compensateHeight(root, container);
+    [150, 500, 1200].forEach(function (d) { setTimeout(function () { compensateHeight(root, container); }, d); });
+  }
+  function unwatchHeight(container) {
+    if (!container) return;
+    if (heightRO) { try { heightRO.unobserve(container); } catch (e) {} }
+    var root = container.__xwgHeightRoot;
+    if (root && root.__xwgMinH) {
+      root.style.removeProperty('min-height');
+      root.__xwgMinH = 0;
+    }
+    container.__xwgHeightRoot = null;
+  }
+
   function applyGrid(container, cards, cols, created) {
     if (!container || cards.length < 2) return null;
     if (container.dataset[GRID_MARK] === '1') {
@@ -438,6 +503,7 @@
       container.dataset.xwgCols = String(cols);
       cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
       applyFit(container, cards, cols);
+      watchHeight(container); // 幂等也确保高度兜底在运行
       return container;
     }
 
@@ -449,6 +515,8 @@
     applyFit(container, cards, cols);
     // 放开媒体外层容器的限高，防止宫格溢出/盖住下一条推文
     container.__xwgAncestors = markAncestors(container);
+    // 结构无关兜底：实测宫格溢出量撑高推文根（应对 absolute 媒体框等复杂结构）
+    watchHeight(container);
 
     container.dataset[GRID_MARK] = '1';
     container.__xwgCellCount = cards.length;
@@ -468,6 +536,7 @@
     });
     unmarkAncestors(container.__xwgAncestors);
     container.__xwgAncestors = null;
+    unwatchHeight(container);
     delete container.dataset[GRID_MARK];
     container.__xwgCellCount = 0;
   }
