@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.5.0
-// @description  把 X/Twitter 的横向多图轮播改成尺寸一致的方形缩略图宫格（2/4/9/16 宫）。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。每个格子严格正方形、行列尺寸一致；点击格子打开 X 查看器看全图。v1.4 关键修复：X 详情页对视口外的图做懒渲染（DOM 里只有前几张、且只有第一张有真实图片地址），脚本从 React 数据源读取完整图片列表，为已有卡片补真实地址、为缺失卡片补齐——已渲染的卡片仍移动原始节点以保留其他脚本注入的下载按钮。
+// @version      1.6.0
+// @description  把 X/Twitter 的横向多图轮播改成尺寸一致的方形缩略图宫格（2/4/9/16 宫）。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。每个格子严格正方形、行列尺寸一致；点击格子打开 X 查看器看全图。v1.6 关键修复：改用【纯 CSS 宫格】——不再把图片节点移出 X 的容器。v1.5 用 appendChild 搬节点，遇到 React 懒加载重渲染时会被虚拟 DOM 重新插回原容器，导致"闪一下只剩第一张"。v1.6 只给容器加属性并用 CSS 变 grid，原节点完全不动，任何重渲染都不会破坏，其他脚本注入的按钮/事件 100% 保留。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.5: 修复"只显示第一张"——isInlineHorizontal 旧判据把 X 详情页的【纵向堆叠多图】误判成官方网格跳过；改为只有"多行且某行多列"才跳过。诊断浮层默认开，显示 DOM/数据/补齐/有图数。1.4: 修复"后面的图加载不出来"——X 详情页只把视口附近几张图放进 DOM，且多数 img 无真实 src。脚本从 fiber 的 mediaItems / extended_entities.media 读取完整列表，给已有卡片补 src（不替换节点，保住注入按钮），给缺失卡片新建补齐。1.3.1: 加入自动更新地址。1.3: 统一方形缩略图。1.2: 宫格扩展到所有页面、修复调度饥饿、新增诊断浮层。
+// @changelog    1.6: 修复"部分帖子闪一下后只剩第一张"——根因是 appendChild 搬走的节点被 React 重渲染重新插回，grid 被架空。改为纯 CSS 宫格：只给媒体容器加 data 属性，用 !important CSS 把它的直接子节点排成 grid，DOM 节点零移动，免疫重渲染。1.5: 修复 isInlineHorizontal 把纵向堆叠误判成官方网格。1.4: 从 fiber 读完整媒体列表补 src、补缺失卡片。1.3.1: 自动更新地址。1.3: 统一方形缩略图。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -143,7 +143,8 @@
       el.id = STYLE_ID;
       (document.head || document.documentElement).appendChild(el);
     }
-    el.textContent = css;
+    // 内容相同就不重写，避免 MutationObserver 因脚本自身的 style 变动反复触发
+    if (el.textContent !== css) el.textContent = css;
   }
 
   function colsFor(n) {
@@ -167,16 +168,26 @@
         'border-radius:6px;max-width:340px;white-space:pre-wrap;pointer-events:none;';
       (document.body || document.documentElement).appendChild(dbgBox);
     }
-    dbgBox.textContent = '[XWG 1.5.0 诊断]\n' +
+    // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
+    var liveGrids = $$('[data-xwg-grid="1"]').length;
+    var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
+    var text = '[XWG 1.6.0 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
+      '存活格子: ' + liveCells + '（容器 ' + liveGrids + '）\n' +
       dbgInfo.detail.slice(0, 12).join('\n');
+    if (dbgBox.textContent !== text) dbgBox.textContent = text;
   }
 
   function refreshStyle() {
     addStyle([
       '/* X Multi-Image Grid · 只作用于被标记的容器，不碰其他脚本注入的元素 */',
+      '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
+      '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
+      '[data-xwg-grid="1"][data-xwg-cols="3"]{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}',
+      '[data-xwg-grid="1"][data-xwg-cols="4"]{grid-template-columns:repeat(4,minmax(0,1fr)) !important;}',
+      '[data-xwg-grid="1"][data-xwg-cols="5"]{grid-template-columns:repeat(5,minmax(0,1fr)) !important;}',
       '[data-xwg-grid="1"]{',
       '  display:grid !important;',
       '  grid-gap:' + cfg.gap + 'px !important;',
@@ -192,10 +203,13 @@
       '  position:relative !important;',
       '  z-index:1 !important;',
       '}',
-      '[data-xwg-grid="1"] > *{',
+      '[data-xwg-grid="1"] > [data-xwg-cell="1"]{',
       '  position:relative !important;',
       '  left:auto !important; top:auto !important; right:auto !important; bottom:auto !important;',
       '  transform:none !important;',
+      '  opacity:1 !important;',
+      '  visibility:visible !important;',
+      '  display:block !important;',
       '  flex:0 0 auto !important;',
       '  width:100% !important;',
       '  max-width:none !important;',
@@ -204,6 +218,10 @@
       '  margin:0 !important;',
       '  padding:0 !important;',
       '  box-sizing:border-box !important;',
+      '}',
+      '/* 容器里非卡片的直接子节点（X 的轮播控件/计数器）不占格子；其他脚本注入的按钮都在卡片内部，不受影响 */',
+      '[data-xwg-grid="1"] > :not([data-xwg-cell="1"]):not(#xwg-debug-box){',
+      '  display:none !important;',
       '}',
       '[data-xwg-grid="1"] img{',
       '  display:block !important;',
@@ -223,7 +241,7 @@
       '[data-xwg-grid="1"][data-xwg-fit="1"]{',
       '  align-content:start !important;',
       '}',
-      '[data-xwg-grid="1"][data-xwg-fit="1"] > *{',
+      '[data-xwg-grid="1"][data-xwg-fit="1"] > [data-xwg-cell="1"]{',
       '  aspect-ratio:1 / 1 !important;',
       '  height:auto !important;',
       '  min-height:0 !important;',
@@ -313,45 +331,45 @@
   }
 
   // cards 是 DOM 节点数组：已有的原始节点 + 为补齐而新建的节点。
-  // 原始节点只移动不复制；新建节点在 data-xwg-created 标记，还原时移除。
+  // ★ v1.6 核心：绝不移动/克隆任何原始节点。只在容器上加 data-xwg-grid，
+  //   在每张卡片上加 data-xwg-cell，由 CSS 把它们排成 grid。
+  //   React 重渲染时节点始终在原父节点下，虚拟 DOM 不会去"插回"被搬走的节点，
+  //   从根本上消除"闪一下只剩第一张"。事件、属性、fiber、其他脚本注入的按钮全部原样保留。
   function applyGrid(container, cards, cols, created) {
-    if (!container || cards.length < 2 || container.dataset[GRID_MARK] === '1') return null;
+    if (!container || cards.length < 2) return null;
+    if (container.dataset[GRID_MARK] === '1') {
+      // 已处理过：只做幂等刷新（列数/标记可能因 React 重渲染变化），不重复建层
+      container.dataset.xwgCols = String(cols);
+      cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
+      applyFit(container, cards, cols);
+      return container;
+    }
 
-    // 记录原位，供还原用
-    var restore = cards.map(function (c) {
-      return { node: c, parent: c.parentNode, next: c.nextSibling, created: !!c.__xwgCreated };
-    });
-
-    var grid = document.createElement('div');
-    grid.setAttribute('data-xwg-grid', '1');
-    grid.dataset.xwgCols = String(cols);
-    grid.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
-    applyFit(grid, cards, cols);
-
-    // 插到容器最前面，再把原节点逐个移进去（appendChild = 移动，不是克隆）
-    container.insertBefore(grid, container.firstChild);
-    cards.forEach(function (c) { grid.appendChild(c); });
+    // 容器直接变 grid：不新建 div，不 appendChild 移动任何原节点
+    container.setAttribute('data-xwg-grid', '1');
+    container.dataset.xwgCols = String(cols);
+    // 每张原始卡片打 cell 标记（属性改动，节点位置不变，React 无感）
+    cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
+    applyFit(container, cards, cols);
 
     container.dataset[GRID_MARK] = '1';
-    container.__xwgRestore = restore;
-    container.__xwgGrid = grid;
-    return grid;
+    container.__xwgCellCount = cards.length;
+    return container;
   }
 
   function restoreGrid(container) {
     if (!container || container.dataset[GRID_MARK] !== '1') return;
-    var restore = container.__xwgRestore || [];
-    restore.forEach(function (r) {
-      if (!r.node) return;
-      if (r.created) { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); return; }
-      if (!r.parent) return;
-      try { r.parent.insertBefore(r.node, r.next); } catch (e) { r.parent.appendChild(r.node); }
+    // 去掉容器标记，CSS 规则即刻失效，布局回到原生
+    container.removeAttribute('data-xwg-grid');
+    container.removeAttribute('data-xwg-fit');
+    container.style.removeProperty('grid-template-columns');
+    // 去掉卡片标记；新建的补齐卡片直接移除
+    $$(':scope > [data-xwg-cell="1"]', container).forEach(function (c) {
+      if (c.__xwgCreated) { if (c.parentNode) c.parentNode.removeChild(c); }
+      else c.removeAttribute('data-xwg-cell');
     });
-    var grid = container.__xwgGrid;
-    if (grid && grid.parentNode) grid.parentNode.removeChild(grid);
     delete container.dataset[GRID_MARK];
-    container.__xwgRestore = null;
-    container.__xwgGrid = null;
+    container.__xwgCellCount = 0;
   }
 
   // 给媒体元素找到"可整体搬运的卡片"：向上走到刚好只包住这一张媒体的那一层。
@@ -591,9 +609,19 @@
         host = host.parentElement;
       }
       if (!host || host === document.body) return;
+      var allCards = cards.concat(extra);
+      if (allCards.length < 2) return;
+
       if (host.dataset[GRID_MARK] === '1' || host.dataset.xwgSkipped) {
-        detail[detail.length - 1] += ' [已处理/跳过]';
-        if (host.dataset[GRID_MARK] === '1') applied++;
+        // 已处理：幂等刷新标记。React 重渲染可能替换了卡片节点，重新打标记即可，不再动 DOM 结构
+        if (host.dataset[GRID_MARK] === '1') {
+          applied++;
+          var cols0 = colsFor(total);
+          applyGrid(host, allCards, cols0);
+          detail[detail.length - 1] += ' [已宫格·刷新]';
+        } else {
+          detail[detail.length - 1] += ' [官方网格,跳过]';
+        }
         return;
       }
       if (cards.length >= 2 && !isInlineHorizontal(cards)) {
@@ -601,9 +629,9 @@
         detail[detail.length - 1] += ' [官方网格,跳过]';
         return;
       }
-      var allCards = cards.concat(extra);
-      if (allCards.length < 2) return;
       var cols = colsFor(total);
+      // 补齐卡片是新建节点，需要真正插进 host 才能成为 CSS grid 的子项
+      extra.forEach(function (n) { if (!n.parentNode) host.appendChild(n); });
       var g = applyGrid(host, allCards, cols);
       if (g) {
         applied++;
@@ -616,10 +644,8 @@
   }
 
   function restoreAllMediaCells() {
-    $$('[data-xwg-grid="1"]').forEach(function (grid) {
-      var c = grid.parentElement;
-      if (c) restoreGrid(c);
-    });
+    // v1.6：容器本身就是 grid 标记节点，直接还原它（不再有生成的 grid 子元素）
+    $$('[data-xwg-grid="1"]').forEach(function (container) { restoreGrid(container); });
     $$('[data-xwg-skipped]').forEach(function (el) { delete el.dataset.xwgSkipped; });
   }
 
