@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.1
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.1：改为【自适应布局】——每行张数≈图片数（2 张各占 1/2、3 张各占 1/3），图多则 4 列换行；高度按图片原始比例随数量增减，不再强制正方形；并放开媒体外层限高，避免宫格盖住下一条推文；诊断浮层默认关闭。v1.6：改用【纯 CSS 宫格】——不移动图片节点，React 重渲染不再破坏宫格；其他脚本注入的按钮/事件 100% 保留。
+// @version      1.6.2
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.2：恢复【等高方格】——每格严格正方形、横竖图裁成一样大、行内整齐；列数仍随图片数自适应（2/3/4 张各占满一行，更多则 4 列换行，行数增加高度随之增加）；彻底解除 X 媒体外层的 padding-bottom 撑高与 absolute 定位，宫格真实撑开容器，不再盖住下一条推文。v1.6：纯 CSS 宫格，不移动图片节点，React 重渲染不再破坏；其他脚本注入的按钮/事件 100% 保留。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.1: 自适应宫格——列数随图片数（少图占满整宽，多图 4 列换行）、高度按原比例随数量增减；解除 X 媒体外层限高，防止多图溢出盖住下一条推文；诊断浮层默认关并做一次性迁移。1.6: 纯 CSS 宫格，DOM 节点零移动，免疫 React 重渲染。1.5: 修复纵向堆叠误判。1.4: fiber 补全懒渲染图片。
+// @changelog    1.6.2: 恢复等高正方形格（横竖图裁成同尺寸、行内整齐）；彻底清掉媒体外层的 padding-bottom/absolute 限高，宫格撑开容器不再盖住下一条推文。1.6.1: 自适应列数、按原比例高度（横竖混排高低不齐，已弃用）。1.6: 纯 CSS 宫格，DOM 节点零移动，免疫 React 重渲染。1.5: 修复纵向堆叠误判。1.4: fiber 补全懒渲染图片。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -43,8 +43,8 @@
     viewerGrid: true,   // A：查看器宫格
     mediaGrid: true,    // B：推文内嵌多图 + 媒体页 cell 宫格
     flagPatch: false,   // 官方 flag 补丁（实测对时间线多图无效且可能影响其他布局，默认关）
-    columns: 0,         // 0=自适应：每行张数≈图片数（2/3/4 张各占满一行），更多则 3-4 列换行
-    fitScreen: false,   // v1.6.1 默认自适应：宽度平分占满、高度按图片比例随数量增减（不再是强制正方形等大）
+    columns: 0,         // 0=自适应：每行张数≈图片数（2/3/4 张各占满一行），更多则 4 列换行
+    fitScreen: true,    // 等高方格：每格严格正方形、横竖图裁成一样大、行内整齐（v1.6.2 恢复）
     gap: 3,
     debug: false        // 诊断浮层：默认关闭（v1.5/1.6 排查用，正式版关掉）
   };
@@ -64,6 +64,16 @@
       GM_setValue('debug', false);
       cfg.debug = false;
       GM_setValue('xwgDebugMigrated161', true);
+    }
+  } catch (e) {}
+
+  // 一次性迁移：v1.6.1 把 fitScreen 默认改成 false 并可能已存进 GM 值，
+  // 升级到 1.6.2 时强制恢复等高方格；此后尊重用户从菜单手动切换。
+  try {
+    if (!GM_getValue('xwgFitMigrated162', false)) {
+      GM_setValue('fitScreen', true);
+      cfg.fitScreen = true;
+      GM_setValue('xwgFitMigrated162', true);
     }
   } catch (e) {}
 
@@ -183,7 +193,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.1 诊断]\n' +
+    var text = '[XWG 1.6.2 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -195,15 +205,24 @@
   function refreshStyle() {
     addStyle([
       '/* X Multi-Image Grid · 只作用于被标记的容器，不碰其他脚本注入的元素 */',
-      '/* v1.6.1 放开媒体外层限高：宫格变高后撑开 wrapper，不裁切、不盖住下一条推文 */',
+      '/* v1.6.2 彻底放开媒体外层限高：X 用 padding-bottom:56.25% 撑 16:9 外框 + 内部 absolute 装轮播，',
+      '   宫格撑高后父框高度仍是固定百分比 → 内容溢出盖住下一条。这里清零 padding、把 absolute 改回 relative，',
+      '   让媒体 wrapper 由宫格内容真实撑开，后续推文被正常下推。 */',
       '[data-xwg-unclip="1"]{',
       '  height:auto !important;',
       '  max-height:none !important;',
       '  min-height:0 !important;',
+      '  padding-top:0 !important;',
+      '  padding-bottom:0 !important;',
       '  overflow:visible !important;',
       '  contain:none !important;',
       '  aspect-ratio:auto !important;',
+      '  position:relative !important;',
+      '  top:auto !important; bottom:auto !important; left:auto !important; right:auto !important;',
+      '  inset:auto !important;',
+      '  display:block !important;',
       '  flex:0 0 auto !important;',
+      '  width:100% !important;',
       '}',
       '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
       '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
@@ -359,11 +378,13 @@
   function markAncestors(container) {
     var out = [];
     var el = container.parentElement;
-    // 最多向上 4 层，遇到推文根/主列即停，避免影响整条推文布局
-    for (var i = 0; el && i < 4; i++, el = el.parentElement) {
+    // 最多向上 6 层（X 媒体区可能套 4~5 层 wrapper），遇到推文根/主列即停。
+    // 关键：X 的 16:9 外框靠 padding-bottom 撑高、内部 absolute 定位；这类 wrapper 常在
+    // grid 容器的 1~3 层父级内。全部打标，让宫格内容把它们真实撑开。
+    for (var i = 0; el && i < 6; i++, el = el.parentElement) {
       var tid = el.getAttribute && el.getAttribute('data-testid');
       if (tid === 'cellInnerDiv' || tid === 'primaryColumn' || el === document.body) break;
-      // 祖先里若已经出现多条推文或互动栏，说明越过媒体区了，停止
+      // 祖先里若已经出现多条推文，说明越过媒体区了，停止
       if ($$('[data-testid="cellInnerDiv"]', el).length > 1) break;
       el.setAttribute('data-xwg-unclip', '1');
       out.push(el);
