@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.4.0
+// @version      1.5.0
 // @description  把 X/Twitter 的横向多图轮播改成尺寸一致的方形缩略图宫格（2/4/9/16 宫）。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。每个格子严格正方形、行列尺寸一致；点击格子打开 X 查看器看全图。v1.4 关键修复：X 详情页对视口外的图做懒渲染（DOM 里只有前几张、且只有第一张有真实图片地址），脚本从 React 数据源读取完整图片列表，为已有卡片补真实地址、为缺失卡片补齐——已渲染的卡片仍移动原始节点以保留其他脚本注入的下载按钮。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.4: 修复"后面的图加载不出来"——X 详情页只把视口附近几张图放进 DOM，且多数 img 无真实 src。脚本从 fiber 的 mediaItems / extended_entities.media 读取完整列表，给已有卡片补 src（不替换节点，保住注入按钮），给缺失卡片新建补齐。1.3.1: 加入自动更新地址。1.3: 统一方形缩略图。1.2: 宫格扩展到所有页面、修复调度饥饿、新增诊断浮层。
+// @changelog    1.5: 修复"只显示第一张"——isInlineHorizontal 旧判据把 X 详情页的【纵向堆叠多图】误判成官方网格跳过；改为只有"多行且某行多列"才跳过。诊断浮层默认开，显示 DOM/数据/补齐/有图数。1.4: 修复"后面的图加载不出来"——X 详情页只把视口附近几张图放进 DOM，且多数 img 无真实 src。脚本从 fiber 的 mediaItems / extended_entities.media 读取完整列表，给已有卡片补 src（不替换节点，保住注入按钮），给缺失卡片新建补齐。1.3.1: 加入自动更新地址。1.3: 统一方形缩略图。1.2: 宫格扩展到所有页面、修复调度饥饿、新增诊断浮层。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -46,7 +46,7 @@
     columns: 0,         // 0=自动（<=4 用 2 列，<=9 用 3 列，<=16 用 4 列）；也可固定 2/3/4
     fitScreen: true,    // 统一缩略图：每格严格正方形、尺寸一致；点击走原链接看全图
     gap: 3,
-    debug: false        // 诊断浮层：显示脚本检测到的多图组数，方便排查
+    debug: true         // 诊断浮层：默认开，显示 DOM图数/数据数/补齐数，方便真机排查
   };
 
   var cfg = {};
@@ -167,7 +167,7 @@
         'border-radius:6px;max-width:340px;white-space:pre-wrap;pointer-events:none;';
       (document.body || document.documentElement).appendChild(dbgBox);
     }
-    dbgBox.textContent = '[XWG 1.4.0 诊断]\n' +
+    dbgBox.textContent = '[XWG 1.5.0 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -484,15 +484,22 @@
   }
 
   function isInlineHorizontal(cards) {
-    // 判断这组卡片当前是不是横向轮播（都挤在同一行、且宽度超出容器 = 需要宫格化）
-    // 若已经是多行网格（前几张 top 不同）则视为官方网格，跳过。
-    var tops = cards.slice(0, 6).map(function (c) {
+    // 返回 true = 需要宫格化；false = 官方已经是真正的多列网格，跳过。
+    // 2026 改版后 X 详情页把一条推文的多图【纵向堆叠】在一个格子里（每张 top 不同），
+    // 旧逻辑只看 top 是否相同，把纵向堆叠误判成"官方网格"跳过——这是"只显示一张"的根因。
+    // 正确判据：只有【同一行有≥2列 且 共有≥2行】才是真网格；单列纵叠、单行横排都要宫格化。
+    var rects = cards.slice(0, 8).map(function (c) {
       var r = c.getBoundingClientRect();
-      return r.width > 0 ? Math.round(r.top) : null;
-    }).filter(function (t) { return t !== null; });
-    if (tops.length < 2) return true; // 拿不到布局信息时，倾向于处理
-    var min = Math.min.apply(null, tops), max = Math.max.apply(null, tops);
-    return (max - min) < 10; // 同一行 = 横向轮播 = 需要宫格化
+      return r.width > 0 ? { top: Math.round(r.top), left: Math.round(r.left) } : null;
+    }).filter(function (x) { return x !== null; });
+    if (rects.length < 2) return true; // 拿不到布局信息时，倾向于处理
+    var rows = {};
+    rects.forEach(function (r) { (rows[r.top] || (rows[r.top] = [])).push(r); });
+    var tops = Object.keys(rows);
+    // 多行 且 其中某行有多列 = 官方真网格 → 跳过
+    var hasMultiColRow = tops.some(function (t) { return rows[t].length >= 2; });
+    if (tops.length >= 2 && hasMultiColRow) return false;
+    return true; // 单行横排 或 单列纵叠 → 宫格化
   }
 
   function gridifyInlineMedia() {
@@ -569,8 +576,14 @@
         }
       }
 
+      // 统计已有卡片里有几张拿到了真实图片地址（真机排查关键）
+      var withSrc = cards.filter(function (card) {
+        var im = $('img', card) || (card.tagName === 'IMG' ? card : null);
+        var s = im && (im.getAttribute('src') || '');
+        return s && s.indexOf('twimg.com/media') !== -1;
+      }).length;
       detail.push('status ' + sid + ': DOM ' + cards.length + ' / 数据 ' + full.length +
-                  (extra.length ? ' / 补 ' + extra.length : ''));
+                  (extra.length ? ' / 补 ' + extra.length : '') + ' / 有图 ' + withSrc);
 
       // 找到包含全部已有卡片的最内层公共父容器
       var host = cards[0].parentElement;
