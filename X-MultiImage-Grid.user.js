@@ -125,7 +125,7 @@
         'border-radius:6px;max-width:340px;white-space:pre-wrap;pointer-events:none;';
       (document.body || document.documentElement).appendChild(dbgBox);
     }
-    dbgBox.textContent = '[XWG 1.3 诊断]\n' +
+    dbgBox.textContent = '[XWG 1.3.1 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
