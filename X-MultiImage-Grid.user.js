@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.3
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.3：修复「点图片任意位置都误触发其他脚本下载按钮」——旧版 a > * 把 a 内所有子元素（含注入的下载按钮）撑满整格，现只让 a 本身填满用于放大，注入按钮恢复自然尺寸、只在自身区域响应点击。v1.6.2：等高方格 + 彻底解除媒体外层限高不盖下一条。v1.6：纯 CSS 宫格，React 重渲染不破坏，其他脚本按钮/事件 100% 保留。
+// @version      1.6.4
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.4：紧急修复「主页左右侧栏消失」——v1.6.2 的解限高 CSS 含 display:block/width:100%/position/flex，标记越界打到 X 三栏布局容器会把侧栏挤出视口；现在 unclip 只解高度、绝不改布局模式，markAncestors 加到 3 层并在 <article>/role=article/任意 data-testid 处硬停。v1.6.3：点图片空白处走原生放大、注入下载按钮恢复自然尺寸。v1.6：纯 CSS 宫格，React 重渲染不破坏，其他脚本按钮/事件 100% 保留。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.3: 修复点击图片误触发注入的下载按钮——不再拉伸 a 的所有子元素，注入按钮恢复自然尺寸，点图片空白处走 X 原生查看器放大。1.6.2: 等高正方形格 + 清掉媒体外层 padding-bottom/absolute 限高不盖下一条。1.6.1: 自适应列数（按原比例高度，已弃用）。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.6.4: 紧急修复主页左右侧栏消失——unclip CSS 去掉 display/width/position/flex 只留高度属性；markAncestors 收紧到 3 层并在 article/role=article/任意 testid 硬停，绝不越界打到三栏布局。1.6.3: 修复点击图片误触发注入的下载按钮。1.6.2: 等高正方形格 + 清限高（曾导致侧栏消失，已由 1.6.4 修正）。1.6.1: 自适应列数（已弃用）。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -193,7 +193,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.3 诊断]\n' +
+    var text = '[XWG 1.6.4 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -205,9 +205,11 @@
   function refreshStyle() {
     addStyle([
       '/* X Multi-Image Grid · 只作用于被标记的容器，不碰其他脚本注入的元素 */',
-      '/* v1.6.2 彻底放开媒体外层限高：X 用 padding-bottom:56.25% 撑 16:9 外框 + 内部 absolute 装轮播，',
-      '   宫格撑高后父框高度仍是固定百分比 → 内容溢出盖住下一条。这里清零 padding、把 absolute 改回 relative，',
-      '   让媒体 wrapper 由宫格内容真实撑开，后续推文被正常下推。 */',
+      '/* v1.6.4 安全修复：unclip 只能解除高度限制，绝不能改布局模式。',
+      '   v1.6.2 曾在这里写 display:block / width:100% / position:relative / flex，',
+      '   一旦标记越界打到 X 的三栏布局容器，就会把左右侧栏挤出视口（主页版面全塌）。',
+      '   现在只保留 height/padding/overflow 这类纯高度属性：即便标记再打错，也仅影响高度，',
+      '   绝不会改变 display/width/position，页面框架永远安全。 */',
       '[data-xwg-unclip="1"]{',
       '  height:auto !important;',
       '  max-height:none !important;',
@@ -217,12 +219,6 @@
       '  overflow:visible !important;',
       '  contain:none !important;',
       '  aspect-ratio:auto !important;',
-      '  position:relative !important;',
-      '  top:auto !important; bottom:auto !important; left:auto !important; right:auto !important;',
-      '  inset:auto !important;',
-      '  display:block !important;',
-      '  flex:0 0 auto !important;',
-      '  width:100% !important;',
       '}',
       '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
       '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
@@ -403,14 +399,21 @@
   function markAncestors(container) {
     var out = [];
     var el = container.parentElement;
-    // 最多向上 6 层（X 媒体区可能套 4~5 层 wrapper），遇到推文根/主列即停。
-    // 关键：X 的 16:9 外框靠 padding-bottom 撑高、内部 absolute 定位；这类 wrapper 常在
-    // grid 容器的 1~3 层父级内。全部打标，让宫格内容把它们真实撑开。
-    for (var i = 0; el && i < 6; i++, el = el.parentElement) {
+    // ★ v1.6.4 安全收紧：媒体限高 wrapper 一般就在 grid 容器 1~2 层父级内，最多 3 层足够。
+    //   v1.6.2 向上走 6 层且只认旧 cellInnerDiv；新版 X 推文是 <article role=article>，
+    //   止损失效 → 标记越界打到三栏布局容器 → 侧栏被挤出视口。
+    //   遇到任何"推文根 / 语义布局标签 / 带 data-testid 的祖先"立即停：
+    //   纯媒体 wrapper 通常不带 testid，而布局/框架容器都带 testid，这道边界最可靠。
+    for (var i = 0; el && i < 3; i++, el = el.parentElement) {
+      var tag = (el.tagName || '').toLowerCase();
+      var role = el.getAttribute && el.getAttribute('role');
       var tid = el.getAttribute && el.getAttribute('data-testid');
-      if (tid === 'cellInnerDiv' || tid === 'primaryColumn' || el === document.body) break;
-      // 祖先里若已经出现多条推文，说明越过媒体区了，停止
-      if ($$('[data-testid="cellInnerDiv"]', el).length > 1) break;
+      if (el === document.body || el === document.documentElement) break;
+      // 推文根 / 语义布局标签 / 任意 testid 容器 → 已越过媒体区，硬停
+      if (tag === 'article' || tag === 'main' || tag === 'header' || tag === 'nav' ||
+          tag === 'aside' || tag === 'footer' || tag === 'section' ||
+          role === 'article' ||
+          tid === 'cellInnerDiv' || tid === 'primaryColumn' || tid) break;
       el.setAttribute('data-xwg-unclip', '1');
       out.push(el);
     }
