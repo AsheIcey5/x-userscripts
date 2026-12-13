@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.4
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.4：紧急修复「主页左右侧栏消失」——v1.6.2 的解限高 CSS 含 display:block/width:100%/position/flex，标记越界打到 X 三栏布局容器会把侧栏挤出视口；现在 unclip 只解高度、绝不改布局模式，markAncestors 加到 3 层并在 <article>/role=article/任意 data-testid 处硬停。v1.6.3：点图片空白处走原生放大、注入下载按钮恢复自然尺寸。v1.6：纯 CSS 宫格，React 重渲染不破坏，其他脚本按钮/事件 100% 保留。
+// @version      1.6.5
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.5：修复「个人主页多图盖住下一条推文」——v1.6.4 的 markAncestors 遇到任意 data-testid 就停，而个人主页媒体 wrapper 带 testid（tweetPhoto 等）导致限高未解除；现改为只对布局框架 testid 停、媒体 testid 放行。v1.6.4：紧急修复主页左右侧栏消失——unclip 只解高度、不改布局模式。v1.6.3：点图片空白处走原生放大、注入下载按钮恢复自然尺寸。v1.6：纯 CSS 宫格，React 重渲染不破坏，其他脚本按钮/事件 100% 保留。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.4: 紧急修复主页左右侧栏消失——unclip CSS 去掉 display/width/position/flex 只留高度属性；markAncestors 收紧到 3 层并在 article/role=article/任意 testid 硬停，绝不越界打到三栏布局。1.6.3: 修复点击图片误触发注入的下载按钮。1.6.2: 等高正方形格 + 清限高（曾导致侧栏消失，已由 1.6.4 修正）。1.6.1: 自适应列数（已弃用）。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.6.5: 修复个人主页多图盖住下一条——markAncestors 只把布局框架 testid 当硬边界，媒体 wrapper 的 testid（tweetPhoto 等）放行，限高得以解除。1.6.4: 修复侧栏消失——unclip CSS 去掉 display/width/position/flex 只留高度属性。1.6.3: 修复点击图片误触发注入的下载按钮。1.6.2: 等高正方形格 + 清限高。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -193,7 +193,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.4 诊断]\n' +
+    var text = '[XWG 1.6.5 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -399,21 +399,24 @@
   function markAncestors(container) {
     var out = [];
     var el = container.parentElement;
-    // ★ v1.6.4 安全收紧：媒体限高 wrapper 一般就在 grid 容器 1~2 层父级内，最多 3 层足够。
-    //   v1.6.2 向上走 6 层且只认旧 cellInnerDiv；新版 X 推文是 <article role=article>，
-    //   止损失效 → 标记越界打到三栏布局容器 → 侧栏被挤出视口。
-    //   遇到任何"推文根 / 语义布局标签 / 带 data-testid 的祖先"立即停：
-    //   纯媒体 wrapper 通常不带 testid，而布局/框架容器都带 testid，这道边界最可靠。
+    // ★ v1.6.5：媒体限高 wrapper 在 grid 容器 1~2 层父级内，最多 3 层。
+    //   v1.6.4 曾"遇到任意 data-testid 就停"——但个人主页的媒体 wrapper 带 testid
+    //   （如 tweetPhoto），导致标记在最靠近媒体的那层就停、padding-bottom 未清零 →
+    //   宫格撑开但外层仍固定 16:9 → 下一条推文被盖住。首页 wrapper 不带 testid 故正常。
+    //   改为只认"布局框架 testid"为硬边界；媒体类 testid 允许打标。
+    //   双保险：CSS 已去掉 display/width/position，即使误标也只影响高度，绝不毁布局。
+    var FRAME_TID = /^(primaryColumn|sidebarColumn|cellInnerDiv|app-bar|appBar|SideNav|sideNav|DMConversation|searchBar|typeahead|peopleNavigation|notifications|topNav|leftNav|rightNav)/;
     for (var i = 0; el && i < 3; i++, el = el.parentElement) {
       var tag = (el.tagName || '').toLowerCase();
       var role = el.getAttribute && el.getAttribute('role');
-      var tid = el.getAttribute && el.getAttribute('data-testid');
+      var tid = el.getAttribute && el.getAttribute('data-testid') || '';
       if (el === document.body || el === document.documentElement) break;
-      // 推文根 / 语义布局标签 / 任意 testid 容器 → 已越过媒体区，硬停
+      // 推文根 / 语义布局标签 → 已越过媒体区，硬停
       if (tag === 'article' || tag === 'main' || tag === 'header' || tag === 'nav' ||
           tag === 'aside' || tag === 'footer' || tag === 'section' ||
-          role === 'article' ||
-          tid === 'cellInnerDiv' || tid === 'primaryColumn' || tid) break;
+          role === 'article') break;
+      // 仅"布局框架 testid"才停；媒体 wrapper 的 testid（tweetPhoto 等）放行
+      if (FRAME_TID.test(tid)) break;
       el.setAttribute('data-xwg-unclip', '1');
       out.push(el);
     }
