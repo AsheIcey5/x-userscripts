@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.2
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.2：恢复【等高方格】——每格严格正方形、横竖图裁成一样大、行内整齐；列数仍随图片数自适应（2/3/4 张各占满一行，更多则 4 列换行，行数增加高度随之增加）；彻底解除 X 媒体外层的 padding-bottom 撑高与 absolute 定位，宫格真实撑开容器，不再盖住下一条推文。v1.6：纯 CSS 宫格，不移动图片节点，React 重渲染不再破坏；其他脚本注入的按钮/事件 100% 保留。
+// @version      1.6.3
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.3：修复「点图片任意位置都误触发其他脚本下载按钮」——旧版 a > * 把 a 内所有子元素（含注入的下载按钮）撑满整格，现只让 a 本身填满用于放大，注入按钮恢复自然尺寸、只在自身区域响应点击。v1.6.2：等高方格 + 彻底解除媒体外层限高不盖下一条。v1.6：纯 CSS 宫格，React 重渲染不破坏，其他脚本按钮/事件 100% 保留。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.2: 恢复等高正方形格（横竖图裁成同尺寸、行内整齐）；彻底清掉媒体外层的 padding-bottom/absolute 限高，宫格撑开容器不再盖住下一条推文。1.6.1: 自适应列数、按原比例高度（横竖混排高低不齐，已弃用）。1.6: 纯 CSS 宫格，DOM 节点零移动，免疫 React 重渲染。1.5: 修复纵向堆叠误判。1.4: fiber 补全懒渲染图片。
+// @changelog    1.6.3: 修复点击图片误触发注入的下载按钮——不再拉伸 a 的所有子元素，注入按钮恢复自然尺寸，点图片空白处走 X 原生查看器放大。1.6.2: 等高正方形格 + 清掉媒体外层 padding-bottom/absolute 限高不盖下一条。1.6.1: 自适应列数（按原比例高度，已弃用）。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -193,7 +193,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.2 诊断]\n' +
+    var text = '[XWG 1.6.3 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -293,8 +293,19 @@
       '[data-xwg-created="1"]{',
       '  background:rgba(0,0,0,.06) !important;',
       '}',
-      '[data-xwg-grid="1"][data-xwg-fit="1"] a,',
-      '[data-xwg-grid="1"][data-xwg-fit="1"] a > * {',
+      '/* v1.6.3 修复「点图片误触发其他脚本」：旧版 a > * 把 a 的所有子元素（含其他脚本',
+      '   注入在 a 内的下载按钮）都拉伸到 100%×100%，按钮可点击盒子铺满整格，点哪都触发下载。',
+      '   现在只让 a 本身填满格子（点图片=打开 X 查看器），不再碰 a 的子元素尺寸。 */',
+      '[data-xwg-grid="1"][data-xwg-fit="1"] a{',
+      '  display:block !important;',
+      '  width:100% !important;',
+      '  height:100% !important;',
+      '  position:relative !important;',
+      '  z-index:2 !important;',
+      '}',
+      '/* 只有确实包住图片的包装层才填满（:has 仅命中含 img/video 的 div，不误伤注入按钮） */',
+      '[data-xwg-grid="1"][data-xwg-fit="1"] a > div:has(img),',
+      '[data-xwg-grid="1"][data-xwg-fit="1"] a > div:has(video){',
       '  display:block !important;',
       '  width:100% !important;',
       '  height:100% !important;',
@@ -305,6 +316,20 @@
       '  max-height:100% !important;',
       '  width:100% !important;',
       '  object-fit:cover !important;',
+      '}',
+      '/* 其他脚本注入的交互元素（下载/放大按钮）恢复自然尺寸、置于上层，只在自身区域响应点击 */',
+      '[data-xwg-grid="1"] button,',
+      '[data-xwg-grid="1"] [role="button"],',
+      '[data-xwg-grid="1"] a button,',
+      '[data-xwg-grid="1"] a [role="button"]{',
+      '  width:auto !important;',
+      '  height:auto !important;',
+      '  max-width:none !important;',
+      '  max-height:none !important;',
+      '  min-width:0 !important;',
+      '  min-height:0 !important;',
+      '  flex:0 0 auto !important;',
+      '  z-index:10 !important;',
       '}',
       '/* 隐藏 X 自带的左右箭头、页码、缩略图条；其他脚本加的按钮不在此列，不会受影响 */',
       '[data-xwg-grid="1"] ~ [aria-label="Next"],',
