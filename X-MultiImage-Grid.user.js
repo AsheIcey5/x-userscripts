@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.6
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.6：彻底修复「个人主页多图盖住下一条」——① unclip 加回 position:relative + inset 复位（v1.6.4 误删，导致 absolute 媒体框不撑高）；② 新增结构无关兜底：ResizeObserver 实测宫格底部相对推文根的溢出量，动态撑高推文根，无论 X 用 absolute/relative、媒体框在第几层、带什么 testid 都能保证下一条推文被推下去。v1.6.5：markAncestors 只把布局框架 testid 当硬边界。v1.6.4：紧急修复侧栏消失——unclip 不改 display/width。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
+// @version      1.6.7
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.7：修复详情页「下方操作栏（点赞/转发/分享）被挤进宫格空位、看得见但点不了」——几何实测操作栏是否落入宫格区域，命中就强制它占满整行排到图片下方并提到上层，恢复点击。v1.6.6：修复个人主页多图盖住下一条——unclip 加回 position:relative + ResizeObserver 实测溢出量动态撑高推文根。v1.6.5：markAncestors 只把布局框架 testid 当硬边界。v1.6.4：紧急修复主页侧栏消失。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.6: 彻底修复个人主页盖住下一条——unclip 加回 position:relative/inset 复位；新增 ResizeObserver 实测溢出量动态撑高推文根（结构无关兜底）。1.6.5: markAncestors 只对布局框架 testid 停。1.6.4: 修复侧栏消失——unclip 去掉 display/width/position。1.6.3: 修复点击图片误触发下载按钮。1.6.2: 等高正方形格。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.6.7: 修复详情页操作栏被挤进宫格空位、点赞/转发点不了——检测落入宫格区域的操作栏，强制占满整行排到图片下方并提层恢复点击。1.6.6: 个人主页盖住下一条——unclip 加回 relative + ResizeObserver 撑高推文根。1.6.5: markAncestors 只对布局框架 testid 停。1.6.4: 修复侧栏消失。1.6.3: 修复点击图片误触发下载按钮。1.6.2: 等高正方形格。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -193,7 +193,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.6 诊断]\n' +
+    var text = '[XWG 1.6.7 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -336,7 +336,14 @@
       '[data-xwg-grid="1"] ~ [aria-label="Next"],',
       '[data-xwg-grid="1"] ~ [aria-label="Previous"],',
       '[data-xwg-grid="1"] ~ [data-testid="media-viewer-next"],',
-      '[data-xwg-grid="1"] ~ [data-testid="media-viewer-prev"]{display:none !important;}'
+      '[data-xwg-grid="1"] ~ [data-testid="media-viewer-prev"]{display:none !important;}',
+      '/* v1.6.7 修复详情页「操作栏被挤进宫格空位、看得见但点不了」：',
+      '   合集里图片少于整行时，X 会把回复/点赞/分享等操作栏排进媒体区的空网格位，',
+      '   且宫格容器 z-index:1 盖住它。命中检测后给操作栏打标，强制占满整行排到图片下方、提层恢复点击。 */',
+      '/* 位移(push)由 JS 按实测用 transform 施加，这里只负责提到宫格上层并复位固定定位残留 */',
+      '[data-xwg-actionbar="1"]{',
+      '  z-index:5 !important;',
+      '}'
     ].join('\n'));
   }
 
@@ -496,6 +503,84 @@
     container.__xwgHeightRoot = null;
   }
 
+  // v1.6.7 结构无关修复「操作栏被挤进宫格空位、看得见但点不了」：
+  // X 详情页/部分时间线把回复/转帖/点赞/书签/分享等操作栏放在媒体区的兄弟节点，
+  // 图片少于整行时（如 7 图 3 列），操作栏会被 flex/grid 排进媒体区右侧空位，
+  // 而宫格容器 z-index:1 盖在上面 → 看到按钮但点不到。
+  // 做法：从推文根里找「操作栏容器」（含 ≥3 个互动按钮的最内层容器），
+  // 几何实测它是否与宫格区域重叠/落入宫格水平范围；命中则打 data-xwg-actionbar=1，
+  // CSS 强制它占满整行排到宫格下方并提到上层，恢复点击。完全不改 DOM 结构、不移动节点。
+  var ACTION_ARIA = /回复|转帖|点赞|书签|分享|repl|repost|like|bookmark|share/i;
+  function findActionBars(root) {
+    var out = [];
+    if (!root) return out;
+    var btns = $$('button, [role="button"]', root);
+    var candidates = [];
+    btns.forEach(function (b) {
+      var al = b.getAttribute && b.getAttribute('aria-label');
+      if (al && ACTION_ARIA.test(al)) candidates.push(b);
+    });
+    // 按父容器聚合，取含 ≥3 个互动按钮的容器 = 操作栏
+    var byParent = [];
+    candidates.forEach(function (b) {
+      var p = b.parentElement;
+      if (!p) return;
+      var found = null;
+      for (var i = 0; i < byParent.length; i++) {
+        if (byParent[i].el === p) { found = byParent[i]; break; }
+      }
+      if (!found) { found = { el: p, n: 0 }; byParent.push(found); }
+      found.n++;
+    });
+    byParent.forEach(function (x) { if (x.n >= 3) out.push(x.el); });
+    return out;
+  }
+
+  function fixActionBars(container) {
+    var root = tweetRootOf(container);
+    if (!root) return;
+    var cr = container.getBoundingClientRect();
+    if (!cr.height) return;
+    findActionBars(root).forEach(function (bar) {
+      if (!bar || bar === container || container.contains(bar)) return;
+      // getBoundingClientRect 含 transform 位移；减去已施加的 push 还原到"未修复基准位置"，
+      // 避免位移后重新测量导致自激撤销（上一版 bug：修好又被自己清掉）。
+      var br = bar.getBoundingClientRect();
+      if (!br.height) return;
+      var curPush = bar.__xwgBarPush || 0;
+      var baseTop = br.top - curPush;
+      var baseBottom = br.bottom - curPush;
+      // 基准位置是否落在宫格纵向范围内（被卷进媒体区/挤到宫格右侧空位）；
+      // 不要求水平重叠——详情页常见操作栏整体落在宫格右侧空位（水平相邻但纵向重叠）。
+      var notBelow = baseTop < cr.bottom - 4;
+      var verticalOverlap = baseTop < cr.bottom && baseBottom > cr.top;
+      if (notBelow && verticalOverlap) {
+        var push = Math.ceil(cr.bottom - baseTop) + 8;
+        bar.__xwgBarPush = push;
+        bar.style.setProperty('transform', 'translateY(' + push + 'px)', 'important');
+        bar.style.setProperty('position', 'relative', 'important');
+        bar.style.setProperty('z-index', '5', 'important');
+        bar.setAttribute('data-xwg-actionbar', '1');
+      } else if (curPush) {
+        bar.style.removeProperty('transform');
+        bar.style.removeProperty('position');
+        bar.style.removeProperty('z-index');
+        bar.__xwgBarPush = 0;
+        bar.removeAttribute('data-xwg-actionbar');
+      }
+    });
+  }
+  function unfixActionBars(root) {
+    if (!root) return;
+    $$('[data-xwg-actionbar="1"]', root).forEach(function (el) {
+      el.style.removeProperty('transform');
+      el.style.removeProperty('position');
+      el.style.removeProperty('z-index');
+      el.__xwgBarPush = 0;
+      el.removeAttribute('data-xwg-actionbar');
+    });
+  }
+
   function applyGrid(container, cards, cols, created) {
     if (!container || cards.length < 2) return null;
     if (container.dataset[GRID_MARK] === '1') {
@@ -504,6 +589,7 @@
       cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
       applyFit(container, cards, cols);
       watchHeight(container); // 幂等也确保高度兜底在运行
+      fixActionBars(container); // 幂等刷新操作栏修复
       return container;
     }
 
@@ -517,6 +603,9 @@
     container.__xwgAncestors = markAncestors(container);
     // 结构无关兜底：实测宫格溢出量撑高推文根（应对 absolute 媒体框等复杂结构）
     watchHeight(container);
+    // 详情页操作栏防挤入宫格（首次 + 图片加载稳定后再测）
+    fixActionBars(container);
+    [180, 600, 1400].forEach(function (d) { setTimeout(function () { fixActionBars(container); }, d); });
 
     container.dataset[GRID_MARK] = '1';
     container.__xwgCellCount = cards.length;
@@ -525,6 +614,8 @@
 
   function restoreGrid(container) {
     if (!container || container.dataset[GRID_MARK] !== '1') return;
+    // 先清操作栏修复标记（此时还能定位到推文根）
+    unfixActionBars(tweetRootOf(container));
     // 去掉容器标记，CSS 规则即刻失效，布局回到原生
     container.removeAttribute('data-xwg-grid');
     container.removeAttribute('data-xwg-fit');
