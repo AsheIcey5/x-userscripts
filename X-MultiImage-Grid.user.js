@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.7
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.7：修复详情页「下方操作栏（点赞/转发/分享）被挤进宫格空位、看得见但点不了」——几何实测操作栏是否落入宫格区域，命中就强制它占满整行排到图片下方并提到上层，恢复点击。v1.6.6：修复个人主页多图盖住下一条——unclip 加回 position:relative + ResizeObserver 实测溢出量动态撑高推文根。v1.6.5：markAncestors 只把布局框架 testid 当硬边界。v1.6.4：紧急修复主页侧栏消失。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
+// @version      1.6.8
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.8：修复 v1.6.7 操作栏检测在真机失效——真机每个互动按钮各包一层 wrapper，旧逻辑按直接父元素聚合永远凑不到 3 个按钮，操作栏没被识别；改用最近公共祖先(LCA)识别操作栏，并把重测绑定到宫格尺寸变化(ResizeObserver)，恢复点赞/转发点击。v1.6.6：个人主页多图盖住下一条——unclip 加回 position:relative + ResizeObserver 实测溢出量动态撑高推文根。v1.6.5：markAncestors 只把布局框架 testid 当硬边界。v1.6.4：紧急修复主页侧栏消失。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.7: 修复详情页操作栏被挤进宫格空位、点赞/转发点不了——检测落入宫格区域的操作栏，强制占满整行排到图片下方并提层恢复点击。1.6.6: 个人主页盖住下一条——unclip 加回 relative + ResizeObserver 撑高推文根。1.6.5: markAncestors 只对布局框架 testid 停。1.6.4: 修复侧栏消失。1.6.3: 修复点击图片误触发下载按钮。1.6.2: 等高正方形格。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.6.8: 修复 v1.6.7 操作栏识别失效(真机按钮各自 wrapper，改用最近公共祖先 LCA + 宫格尺寸变化时重测)，恢复点赞/转发点击。1.6.7: 操作栏防挤入宫格。1.6.6: 个人主页盖住下一条——unclip 加回 relative + ResizeObserver 撑高推文根。1.6.5: markAncestors 只对布局框架 testid 停。1.6.4: 修复侧栏消失。1.6.3: 修复点击图片误触发下载按钮。1.6.2: 等高正方形格。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -461,7 +461,13 @@
     var cr = container.getBoundingClientRect();
     if (!cr.height) return; // 宫格还没渲染
     var rr = root.getBoundingClientRect();
-    var overflow = cr.bottom - rr.bottom; // 宫格底部超出推文根底部多少
+    // v1.6.8：把被下移后的操作栏底部也算进来，避免它压到"发布回复"区。
+    var maxBottom = cr.bottom;
+    $$('[data-xwg-actionbar="1"]', root).forEach(function (bar) {
+      var b = bar.getBoundingClientRect();
+      if (b.bottom > maxBottom) maxBottom = b.bottom;
+    });
+    var overflow = maxBottom - rr.bottom; // 宫格/操作栏底部超出推文根底部多少
     if (overflow > 2) {
       var need = rr.height + overflow + 4;
       if (need > (root.__xwgMinH || 0)) {
@@ -483,6 +489,9 @@
       heightRO = new ResizeObserver(function (entries) {
         entries.forEach(function (e) {
           var c = e.target;
+          // v1.6.8：宫格行数变化（懒加载补图）后重测操作栏位置；
+          // 先修操作栏再算高度，才能把下移后的操作栏底部计入推文高度。
+          fixActionBars(c);
           compensateHeight(c.__xwgHeightRoot, c);
         });
       });
@@ -512,28 +521,40 @@
   // CSS 强制它占满整行排到宫格下方并提到上层，恢复点击。完全不改 DOM 结构、不移动节点。
   var ACTION_ARIA = /回复|转帖|点赞|书签|分享|repl|repost|like|bookmark|share/i;
   function findActionBars(root) {
-    var out = [];
-    if (!root) return out;
-    var btns = $$('button, [role="button"]', root);
-    var candidates = [];
-    btns.forEach(function (b) {
+    if (!root) return [];
+    // ★ v1.6.8 关键修复：真机 X 把每个互动按钮各自包一层 wrapper（<div><button/></div>），
+    //   v1.6.7 按 button.parentElement 聚合 → 每个 parent 只有 1 个按钮 → 永远凑不到 ≥3，
+    //   findActionBars 返回空，fixActionBars 完全不生效（测试页按钮直接并列，故假 PASS）。
+    //   改为「祖先聚合 LCA」：从内到外找包含 ≥3 个互动按钮、且「不含宫格容器」的最内层祖先。
+    //   兼容三种结构：按钮直接并列 / 按钮各自 wrapper / 操作栏内还混着下载按钮。
+    //   排除含宫格的容器，避免误把整个 article 当成操作栏下移。
+    var allBtns = $$('button, [role="button"]', root).filter(function (b) {
       var al = b.getAttribute && b.getAttribute('aria-label');
-      if (al && ACTION_ARIA.test(al)) candidates.push(b);
+      return al && ACTION_ARIA.test(al);
     });
-    // 按父容器聚合，取含 ≥3 个互动按钮的容器 = 操作栏
-    var byParent = [];
-    candidates.forEach(function (b) {
-      var p = b.parentElement;
-      if (!p) return;
-      var found = null;
-      for (var i = 0; i < byParent.length; i++) {
-        if (byParent[i].el === p) { found = byParent[i]; break; }
+    if (allBtns.length < 3) return [];
+    var candidates = [], seen = [];
+    allBtns.forEach(function (b) {
+      var el = b.parentElement;
+      while (el && el !== root && el !== root.parentElement) {
+        if (seen.indexOf(el) === -1) {
+          seen.push(el);
+          var n = 0;
+          for (var i = 0; i < allBtns.length; i++) if (el.contains(allBtns[i])) n++;
+          // 不含宫格：确保这是操作栏本身，不是包住图片+操作栏的 article
+          if (n >= 3 && !(el.querySelector && el.querySelector('[data-xwg-grid="1"]'))) {
+            var d = 0, p = el;
+            while (p && p !== root) { d++; p = p.parentElement; }
+            candidates.push({ el: el, n: n, d: d });
+          }
+        }
+        el = el.parentElement;
       }
-      if (!found) { found = { el: p, n: 0 }; byParent.push(found); }
-      found.n++;
     });
-    byParent.forEach(function (x) { if (x.n >= 3) out.push(x.el); });
-    return out;
+    if (!candidates.length) return [];
+    // 优先含按钮最多的容器；并列时取最内层（d 最大）
+    candidates.sort(function (a, b) { return b.n - a.n || b.d - a.d; });
+    return [candidates[0].el];
   }
 
   function fixActionBars(container) {
