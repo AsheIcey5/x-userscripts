@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.0
-// @description  把 X/Twitter 的横向多图轮播改成尺寸一致的方形缩略图宫格（2/4/9/16 宫）。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。每个格子严格正方形、行列尺寸一致；点击格子打开 X 查看器看全图。v1.6 关键修复：改用【纯 CSS 宫格】——不再把图片节点移出 X 的容器。v1.5 用 appendChild 搬节点，遇到 React 懒加载重渲染时会被虚拟 DOM 重新插回原容器，导致"闪一下只剩第一张"。v1.6 只给容器加属性并用 CSS 变 grid，原节点完全不动，任何重渲染都不会破坏，其他脚本注入的按钮/事件 100% 保留。
+// @version      1.6.1
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.1：改为【自适应布局】——每行张数≈图片数（2 张各占 1/2、3 张各占 1/3），图多则 4 列换行；高度按图片原始比例随数量增减，不再强制正方形；并放开媒体外层限高，避免宫格盖住下一条推文；诊断浮层默认关闭。v1.6：改用【纯 CSS 宫格】——不移动图片节点，React 重渲染不再破坏宫格；其他脚本注入的按钮/事件 100% 保留。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6: 修复"部分帖子闪一下后只剩第一张"——根因是 appendChild 搬走的节点被 React 重渲染重新插回，grid 被架空。改为纯 CSS 宫格：只给媒体容器加 data 属性，用 !important CSS 把它的直接子节点排成 grid，DOM 节点零移动，免疫重渲染。1.5: 修复 isInlineHorizontal 把纵向堆叠误判成官方网格。1.4: 从 fiber 读完整媒体列表补 src、补缺失卡片。1.3.1: 自动更新地址。1.3: 统一方形缩略图。
+// @changelog    1.6.1: 自适应宫格——列数随图片数（少图占满整宽，多图 4 列换行）、高度按原比例随数量增减；解除 X 媒体外层限高，防止多图溢出盖住下一条推文；诊断浮层默认关并做一次性迁移。1.6: 纯 CSS 宫格，DOM 节点零移动，免疫 React 重渲染。1.5: 修复纵向堆叠误判。1.4: fiber 补全懒渲染图片。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -43,10 +43,10 @@
     viewerGrid: true,   // A：查看器宫格
     mediaGrid: true,    // B：推文内嵌多图 + 媒体页 cell 宫格
     flagPatch: false,   // 官方 flag 补丁（实测对时间线多图无效且可能影响其他布局，默认关）
-    columns: 0,         // 0=自动（<=4 用 2 列，<=9 用 3 列，<=16 用 4 列）；也可固定 2/3/4
-    fitScreen: true,    // 统一缩略图：每格严格正方形、尺寸一致；点击走原链接看全图
+    columns: 0,         // 0=自适应：每行张数≈图片数（2/3/4 张各占满一行），更多则 3-4 列换行
+    fitScreen: false,   // v1.6.1 默认自适应：宽度平分占满、高度按图片比例随数量增减（不再是强制正方形等大）
     gap: 3,
-    debug: true         // 诊断浮层：默认开，显示 DOM图数/数据数/补齐数，方便真机排查
+    debug: false        // 诊断浮层：默认关闭（v1.5/1.6 排查用，正式版关掉）
   };
 
   var cfg = {};
@@ -56,6 +56,16 @@
     cfg[k] = (v === undefined || v === null) ? DEFAULTS[k] : v;
   });
   function save(k) { try { GM_setValue(k, cfg[k]); } catch (e) {} }
+
+  // 一次性迁移：v1.5/1.6 诊断浮层默认开，很多用户浏览器里已存下 debug=true。
+  // 升级到 1.6.1 时强制关一次；此后完全尊重用户从菜单手动开关的选择。
+  try {
+    if (!GM_getValue('xwgDebugMigrated161', false)) {
+      GM_setValue('debug', false);
+      cfg.debug = false;
+      GM_setValue('xwgDebugMigrated161', true);
+    }
+  } catch (e) {}
 
   var STYLE_ID = 'xwg-style';
   var FLAG_MARK = 'xwgFlagPatched';
@@ -149,10 +159,12 @@
 
   function colsFor(n) {
     if (cfg.columns && cfg.columns > 0) return cfg.columns;
-    if (n <= 4) return 2;
-    if (n <= 9) return 3;
-    if (n <= 16) return 4;
-    return 5;
+    // 自适应：每张图平分一行宽度。少图时一张更宽（2 张各占 1/2、3 张各占 1/3、4 张各占 1/4），
+    // 图片多时固定 4 列换行，行高由图片实际比例撑开（不强制正方形），整体上高随行数增减。
+    if (n <= 4) return n;   // 2→2 列、3→3 列、4→4 列，都各占满一行宽度
+    if (n <= 8) return 4;   // 5-8 张：4 列，1-2 行
+    if (n <= 12) return 4;  // 9-12 张：4 列，3 行
+    return 4;               // 更多：仍 4 列，继续换行
   }
 
   /* 诊断浮层：实时显示脚本检测到多少组多图、每组几张，方便在真实页面排查 */
@@ -171,7 +183,7 @@
     // 实时校验：当前 DOM 里真正带 grid 标记的容器和格子数量（React 重渲染后仍能看到真实状态）
     var liveGrids = $$('[data-xwg-grid="1"]').length;
     var liveCells = $$('[data-xwg-grid="1"] > [data-xwg-cell="1"]').length;
-    var text = '[XWG 1.6.0 诊断]\n' +
+    var text = '[XWG 1.6.1 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -183,6 +195,16 @@
   function refreshStyle() {
     addStyle([
       '/* X Multi-Image Grid · 只作用于被标记的容器，不碰其他脚本注入的元素 */',
+      '/* v1.6.1 放开媒体外层限高：宫格变高后撑开 wrapper，不裁切、不盖住下一条推文 */',
+      '[data-xwg-unclip="1"]{',
+      '  height:auto !important;',
+      '  max-height:none !important;',
+      '  min-height:0 !important;',
+      '  overflow:visible !important;',
+      '  contain:none !important;',
+      '  aspect-ratio:auto !important;',
+      '  flex:0 0 auto !important;',
+      '}',
       '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
       '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
       '[data-xwg-grid="1"][data-xwg-cols="3"]{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}',
@@ -330,6 +352,28 @@
     });
   }
 
+  // v1.6.1：解除 X 媒体外层容器的固定高度/裁切。
+  // X 详情页把媒体区包在一个限高的 wrapper 里（overflow:hidden / 固定 height 或 aspect-ratio）。
+  // 宫格撑高后若 wrapper 仍限高，内容会被裁切或溢出盖住下一条推文。
+  // 从 grid 容器往上走有限层，给"只包住媒体、不含正文和互动栏"的祖先打标记，由 CSS 放开高度。
+  function markAncestors(container) {
+    var out = [];
+    var el = container.parentElement;
+    // 最多向上 4 层，遇到推文根/主列即停，避免影响整条推文布局
+    for (var i = 0; el && i < 4; i++, el = el.parentElement) {
+      var tid = el.getAttribute && el.getAttribute('data-testid');
+      if (tid === 'cellInnerDiv' || tid === 'primaryColumn' || el === document.body) break;
+      // 祖先里若已经出现多条推文或互动栏，说明越过媒体区了，停止
+      if ($$('[data-testid="cellInnerDiv"]', el).length > 1) break;
+      el.setAttribute('data-xwg-unclip', '1');
+      out.push(el);
+    }
+    return out;
+  }
+  function unmarkAncestors(list) {
+    (list || []).forEach(function (el) { if (el && el.removeAttribute) el.removeAttribute('data-xwg-unclip'); });
+  }
+
   // cards 是 DOM 节点数组：已有的原始节点 + 为补齐而新建的节点。
   // ★ v1.6 核心：绝不移动/克隆任何原始节点。只在容器上加 data-xwg-grid，
   //   在每张卡片上加 data-xwg-cell，由 CSS 把它们排成 grid。
@@ -351,6 +395,8 @@
     // 每张原始卡片打 cell 标记（属性改动，节点位置不变，React 无感）
     cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
     applyFit(container, cards, cols);
+    // 放开媒体外层容器的限高，防止宫格溢出/盖住下一条推文
+    container.__xwgAncestors = markAncestors(container);
 
     container.dataset[GRID_MARK] = '1';
     container.__xwgCellCount = cards.length;
@@ -368,6 +414,8 @@
       if (c.__xwgCreated) { if (c.parentNode) c.parentNode.removeChild(c); }
       else c.removeAttribute('data-xwg-cell');
     });
+    unmarkAncestors(container.__xwgAncestors);
+    container.__xwgAncestors = null;
     delete container.dataset[GRID_MARK];
     container.__xwgCellCount = 0;
   }
