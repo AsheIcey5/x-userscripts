@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.3.1
-// @description  把 X/Twitter 的横向多图轮播改成尺寸一致的方形缩略图宫格（2/4/9/16 宫）。只移动原始图片/视频 DOM 节点，不克隆、不重建、不 innerHTML，因此其他油猴脚本在图片/视频上注入的按钮、覆盖层与事件监听仍然有效。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图后的查看器与个人主页 /media 媒体页。每个格子严格正方形、行列尺寸一致；点击格子走原有链接打开 X 查看器看全图。
+// @version      1.4.0
+// @description  把 X/Twitter 的横向多图轮播改成尺寸一致的方形缩略图宫格（2/4/9/16 宫）。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。每个格子严格正方形、行列尺寸一致；点击格子打开 X 查看器看全图。v1.4 关键修复：X 详情页对视口外的图做懒渲染（DOM 里只有前几张、且只有第一张有真实图片地址），脚本从 React 数据源读取完整图片列表，为已有卡片补真实地址、为缺失卡片补齐——已渲染的卡片仍移动原始节点以保留其他脚本注入的下载按钮。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.3.1: 加入 @updateURL/@downloadURL，Tampermonkey 从此地址自动检查并拉取更新。1.3: 新增「统一缩略图」（fitScreen，默认开）：每个格子 aspect-ratio:1 严格正方形，图片 object-fit:cover 填满，行列尺寸完全一致，视图统一；点击仍走原 <a href=.../photo/N> 打开查看器看全图。1.2: 宫格扩展到所有页面的推文内嵌多图，按 status id 分组，修复调度饥饿，新增诊断浮层。
+// @changelog    1.4: 修复"后面的图加载不出来"——X 详情页只把视口附近几张图放进 DOM，且多数 img 无真实 src。脚本从 fiber 的 mediaItems / extended_entities.media 读取完整列表，给已有卡片补 src（不替换节点，保住注入按钮），给缺失卡片新建补齐。1.3.1: 加入自动更新地址。1.3: 统一方形缩略图。1.2: 宫格扩展到所有页面、修复调度饥饿、新增诊断浮层。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -94,6 +94,48 @@
     return [];
   }
 
+  // 从 React fiber 里挖出这条推文的完整媒体列表（无视 DOM 懒渲染）。
+  // X 把数据放在多处，逐一尝试：mediaItems / extended_entities.media / legacy.media。
+  // 每项统一成 { url, type }。url 优先原图，回退到 media_url_https。
+  function fullMediaList(node, maxDepth) {
+    var f = getReactFiber(node);
+    var raw = null;
+    for (var i = 0; f && i < (maxDepth || 80); i++, f = f.return) {
+      var props = f.memoizedProps;
+      if (!props) continue;
+      var cand = null;
+      if (Array.isArray(props.mediaItems) && props.mediaItems.length) cand = props.mediaItems;
+      if (!cand) {
+        var t = props.tweet || (props.tweet_result && props.tweet_result.result) || props.data || props.tweetResult;
+        if (t) {
+          var ee = t.extended_entities || (t.legacy && t.legacy.extended_entities);
+          if (ee && Array.isArray(ee.media) && ee.media.length) cand = ee.media;
+          if (!cand && t.legacy && Array.isArray(t.legacy.media) && t.legacy.media.length) cand = t.legacy.media;
+        }
+      }
+      if (cand && cand.length) { raw = cand; break; }
+    }
+    if (!raw) return [];
+    return raw.map(function (m) {
+      if (!m) return null;
+      var url = '';
+      if (m.original_info && m.original_info.url) url = m.original_info.url;
+      if (!url && m.media_url_https) url = m.media_url_https;
+      if (!url && m.media_url) url = m.media_url;
+      return url ? { url: url, type: m.type || 'photo' } : null;
+    }).filter(Boolean);
+  }
+
+  // 给一个 <img> 补真实地址：X 懒渲染时 src 常是空或占位图。
+  // 只设 src，不替换节点——其他脚本的按钮/事件全保留。
+  function ensureImgSrc(img, url) {
+    if (!img || !url) return;
+    var cur = img.getAttribute('src') || '';
+    if (cur && cur.indexOf('twimg.com/media') !== -1) return; // 已有真实图，别动
+    img.setAttribute('src', url);
+    if (img.getAttribute('loading') === 'lazy') img.setAttribute('loading', 'eager');
+  }
+
   function addStyle(css) {
     var el = document.getElementById(STYLE_ID);
     if (!el) {
@@ -125,7 +167,7 @@
         'border-radius:6px;max-width:340px;white-space:pre-wrap;pointer-events:none;';
       (document.body || document.documentElement).appendChild(dbgBox);
     }
-    dbgBox.textContent = '[XWG 1.3.1 诊断]\n' +
+    dbgBox.textContent = '[XWG 1.4.0 诊断]\n' +
       'path: ' + location.pathname + '\n' +
       '统一缩略图: ' + (cfg.fitScreen ? '开' : '关') + '\n' +
       '多图组: ' + dbgInfo.groups + ' | 已宫格: ' + dbgInfo.applied + '\n' +
@@ -187,6 +229,10 @@
       '  min-height:0 !important;',
       '  overflow:hidden !important;',
       '  display:block !important;',
+      '  background-color:rgba(255,255,255,.04) !important;',
+      '}',
+      '[data-xwg-created="1"]{',
+      '  background:rgba(0,0,0,.06) !important;',
       '}',
       '[data-xwg-grid="1"][data-xwg-fit="1"] a,',
       '[data-xwg-grid="1"][data-xwg-fit="1"] a > * {',
@@ -266,13 +312,14 @@
     });
   }
 
-  // cards 是原始 DOM 节点数组。只移动它们，不复制。
-  function applyGrid(container, cards, cols) {
+  // cards 是 DOM 节点数组：已有的原始节点 + 为补齐而新建的节点。
+  // 原始节点只移动不复制；新建节点在 data-xwg-created 标记，还原时移除。
+  function applyGrid(container, cards, cols, created) {
     if (!container || cards.length < 2 || container.dataset[GRID_MARK] === '1') return null;
 
     // 记录原位，供还原用
     var restore = cards.map(function (c) {
-      return { node: c, parent: c.parentNode, next: c.nextSibling };
+      return { node: c, parent: c.parentNode, next: c.nextSibling, created: !!c.__xwgCreated };
     });
 
     var grid = document.createElement('div');
@@ -295,7 +342,9 @@
     if (!container || container.dataset[GRID_MARK] !== '1') return;
     var restore = container.__xwgRestore || [];
     restore.forEach(function (r) {
-      if (!r.node || !r.parent) return;
+      if (!r.node) return;
+      if (r.created) { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); return; }
+      if (!r.parent) return;
       try { r.parent.insertBefore(r.node, r.next); } catch (e) { r.parent.appendChild(r.node); }
     });
     var grid = container.__xwgGrid;
@@ -450,7 +499,7 @@
     if (!cfg.mediaGrid) return;
     var root = $('[data-testid="primaryColumn"]') || $('main') || document.body;
     var links = $$(PHOTO_LINK_SEL, root);
-    if (links.length < 2) {
+    if (links.length < 1) {
       dbgInfo = { groups: 0, applied: 0, detail: ['无 photo 链接'] };
       debugPanel();
       return;
@@ -479,10 +528,51 @@
       groupCount++;
 
       var cards = uniqueCards(uniqLinks.map(function (a) { return inlineCardOf(a); }));
-      detail.push('status ' + sid + ': ' + cards.length + ' 图');
-      if (cards.length < 2) return;
+      if (cards.length < 1) return;
 
-      // 找到包含全部卡片的最内层公共父容器
+      // 关键修复：X 详情页对视口外的图做懒渲染，DOM 里只有前几张。
+      // 从 React 数据源拿完整列表，给已有卡片补真实 src，缺的图新建卡片补齐。
+      var full = fullMediaList(uniqLinks[0]);
+      var total = Math.max(full.length, cards.length);
+
+      // 按 photo/N 排序已有卡片（href 里的 N 就是它在组里的位置）
+      function photoIndex(card) {
+        var a = card.matches && card.matches(PHOTO_LINK_SEL) ? card : $('a[href*="/photo/"]', card);
+        var m = a && (a.getAttribute('href') || '').match(/\/photo\/(\d+)/);
+        return m ? parseInt(m[1], 10) : 1;
+      }
+      cards.sort(function (a, b) { return photoIndex(a) - photoIndex(b); });
+
+      // 给已有卡片里的 img 补真实地址（只设 src，不替换节点 → 保住其他脚本的按钮）
+      if (full.length) {
+        cards.forEach(function (card, i) {
+          var img = $('img', card) || (card.tagName === 'IMG' ? card : null);
+          if (img && full[i]) ensureImgSrc(img, full[i].url);
+        });
+      }
+
+      // 补齐 DOM 里缺失的图（这些节点本来就不存在，没有按钮可丢）
+      var extra = [];
+      if (full.length > cards.length) {
+        for (var k = cards.length; k < full.length; k++) {
+          var a2 = document.createElement('a');
+          a2.setAttribute('href', '/status/' + sid + '/photo/' + (k + 1));
+          a2.setAttribute('aria-label', '图像');
+          a2.setAttribute('data-xwg-created', '1');
+          a2.__xwgCreated = true;
+          var im2 = document.createElement('img');
+          im2.setAttribute('src', full[k].url);
+          im2.setAttribute('alt', '图像 ' + (k + 1));
+          im2.setAttribute('loading', 'eager');
+          a2.appendChild(im2);
+          extra.push(a2);
+        }
+      }
+
+      detail.push('status ' + sid + ': DOM ' + cards.length + ' / 数据 ' + full.length +
+                  (extra.length ? ' / 补 ' + extra.length : ''));
+
+      // 找到包含全部已有卡片的最内层公共父容器
       var host = cards[0].parentElement;
       while (host && !cards.every(function (c) { return c.parentElement === host; })) {
         host = host.parentElement;
@@ -493,15 +583,18 @@
         if (host.dataset[GRID_MARK] === '1') applied++;
         return;
       }
-      if (!isInlineHorizontal(cards)) {
+      if (cards.length >= 2 && !isInlineHorizontal(cards)) {
         host.dataset.xwgSkipped = '1';
         detail[detail.length - 1] += ' [官方网格,跳过]';
         return;
       }
-      var g = applyGrid(host, cards, colsFor(cards.length));
+      var allCards = cards.concat(extra);
+      if (allCards.length < 2) return;
+      var cols = colsFor(total);
+      var g = applyGrid(host, allCards, cols);
       if (g) {
         applied++;
-        detail[detail.length - 1] += ' → ' + colsFor(cards.length) + '列 ✓';
+        detail[detail.length - 1] += ' → ' + cols + '列 ✓';
       }
     });
 
