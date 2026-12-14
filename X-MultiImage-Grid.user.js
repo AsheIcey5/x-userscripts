@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.1
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.1：修复"只显示 6 张"的真正根因——X 新版官方网格会把第 7+ 张用 CSS 藏起来并在末图叠"+"，旧逻辑把官方网格判为"无需处理"并标记 xwgSkipped，React 重渲染后永久放弃接管；现在不再跳过官方网格，统一接管解除裁剪、铺开全部图。v1.7.0：补图改用有界递归深挖 React props/state 把折叠图补齐。v1.6.9：修复详情页"发布你的回复"紧贴操作栏——按 box-sizing 精确撑高 article 留舒适间距。v1.6.8：操作栏在真机用最近公共祖先(LCA)识别，恢复点赞/转发点击。v1.6：纯 CSS 宫格，React 重渲染不破坏。
+// @version      1.7.2
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.2：详情页排版微调——"时间+浏览量"行(纯链接)此前没跟操作栏一起下移，被第7张图盖住；现在统计行与操作栏一起识别、按序堆叠不重叠，并把回复框留白 18→28px。v1.7.1：修复"只显示 6 张"根因——不再把官方网格判为"无需处理"而退场，统一接管铺开全部图。v1.7.0：补图改用有界递归深挖 React props/state 补齐折叠图。v1.6.9：详情页回复框间距按 box-sizing 精确撑高。v1.6.8：操作栏 LCA 识别恢复点击。v1.6：纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.1: 修复只显示6张的真正根因——官方网格折叠7+图被旧逻辑跳过且标记后 React 重渲染永久放弃接管；改为不再跳过官方网格、统一接管铺开全部图。1.7.0: 补图改用有界递归深挖 props/state 补齐折叠图。1.6.9: 详情页回复框贴图——box-sizing 精确撑高 article。1.6.8: 操作栏 LCA 识别恢复点赞/转发。1.6.6: 个人主页盖住下一条。1.6.3: 修复点击图片误触发下载。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.2: 详情页"时间+浏览量"行随操作栏一起下移(不再被第7张图盖住)、两行按序堆叠不重叠、回复框留白 18→28px。1.7.1: 不再跳过官方网格、铺开全部图。1.7.0: 补图递归深挖 props/state。1.6.9: 回复框间距。1.6.8: 操作栏 LCA 识别。1.6.6: 个人主页盖住下一条。1.6.3: 修复点击图片误触发下载。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -512,7 +512,7 @@
         extra = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
                 (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
       }
-      var needBar = (maxBottom + 18 - rr.top) - extra;
+      var needBar = (maxBottom + 28 - rr.top) - extra; // v1.7.2：18→28px，回复框不再紧贴操作栏
       if (needBar > (root.__xwgMinH || 0)) {
         root.__xwgMinH = needBar;
         root.style.minHeight = needBar + 'px';
@@ -610,39 +610,81 @@
     return [candidates[0].el];
   }
 
+  // v1.7.2：识别「时间 + 浏览量」这一行（纯链接、无互动按钮，故 findActionBars 找不到）。
+  // 详情页 X 把它和操作栏一起排进宫格右侧空位，操作栏下移了、这行没动 → "1.9万浏览"被第7张图盖住。
+  // 从 /analytics 链接往上找：最内层、不含宫格、不含互动按钮的容器 = 统计行本身。
+  function findStatRows(root) {
+    if (!root) return [];
+    var out = [];
+    $$('a[href*="/analytics"]', root).forEach(function (a) {
+      var el = a;
+      while (el.parentElement) {
+        var p = el.parentElement;
+        if (p === root || !p.contains) break;
+        if (p.querySelector && p.querySelector('[data-xwg-grid="1"]')) break;
+        var nbtn = $$('button, [role="button"]', p).filter(function (b) {
+          var al = b.getAttribute && b.getAttribute('aria-label');
+          return al && ACTION_ARIA.test(al);
+        }).length;
+        if (nbtn >= 3) break; // 越过统计行，到了操作栏/更大容器，停
+        el = p;
+      }
+      if (el !== a && out.indexOf(el) === -1) out.push(el);
+    });
+    return out;
+  }
+
   function fixActionBars(container) {
     var root = tweetRootOf(container);
     if (!root) return;
     var cr = container.getBoundingClientRect();
     if (!cr.height) return;
-    findActionBars(root).forEach(function (bar) {
-      if (!bar || bar === container || container.contains(bar)) return;
-      // getBoundingClientRect 含 transform 位移；减去已施加的 push 还原到"未修复基准位置"，
-      // 避免位移后重新测量导致自激撤销（上一版 bug：修好又被自己清掉）。
+    // v1.7.2：操作栏 + 统计行(时间/浏览量)一起处理。两者在详情页都被 X 排进宫格右侧空位，
+    // 旧版只修操作栏，统计行被第7张图盖住。收集后统一按"宫格底部 + 累计高度"依次堆叠，互不重叠。
+    var bars = findActionBars(root).concat(findStatRows(root));
+    var seen = [];
+    bars = bars.filter(function (b) {
+      if (!b || b === container || container.contains(b) || seen.indexOf(b) !== -1) return false;
+      seen.push(b);
+      return true;
+    });
+    // v1.7.2 稳健算法：统计行与操作栏在同侧垂直排列，应保持【原有相对间距】一起平移到宫格下方。
+    //   做法：算每行"基准 top"(当前视觉 top − 已施加 push) → 按基准 top 排序 →
+    //         取最靠上的一行的基准 top 作锚点，统一位移 groupShift = (宫格底+8) − 锚点，
+    //         每行都施加相同位移 → 相对间距完全保留，绝不会互相重叠。
+    //   撤销：若锚点本就在宫格下方(没被挤进来)，清掉所有 push。
+    var items = bars.map(function (bar) {
       var br = bar.getBoundingClientRect();
-      if (!br.height) return;
+      if (!br.height) return null;
       var curPush = bar.__xwgBarPush || 0;
-      var baseTop = br.top - curPush;
-      var baseBottom = br.bottom - curPush;
-      // 基准位置是否落在宫格纵向范围内（被卷进媒体区/挤到宫格右侧空位）；
-      // 不要求水平重叠——详情页常见操作栏整体落在宫格右侧空位（水平相邻但纵向重叠）。
-      var notBelow = baseTop < cr.bottom - 4;
-      var verticalOverlap = baseTop < cr.bottom && baseBottom > cr.top;
-      if (notBelow && verticalOverlap) {
-        var push = Math.ceil(cr.bottom - baseTop) + 8;
-        bar.__xwgBarPush = push;
-        bar.style.setProperty('transform', 'translateY(' + push + 'px)', 'important');
+      return { el: bar, baseTop: br.top - curPush, baseBottom: br.bottom - curPush, curPush: curPush };
+    }).filter(Boolean);
+    items.sort(function (a, b) { return a.baseTop - b.baseTop; });
+    var anchor = items[0];
+    var inGrid = anchor.baseTop < cr.bottom - 4 && anchor.baseBottom > cr.top;
+    var groupShift = inGrid ? (Math.ceil(cr.bottom + 8 - anchor.baseTop)) : 0;
+    var changed = false;
+    items.forEach(function (it) {
+      var bar = it.el;
+      if (groupShift > 0) {
+        if (bar.__xwgBarPush !== groupShift) changed = true;
+        bar.__xwgBarPush = groupShift;
+        bar.style.setProperty('transform', 'translateY(' + groupShift + 'px)', 'important');
         bar.style.setProperty('position', 'relative', 'important');
         bar.style.setProperty('z-index', '5', 'important');
         bar.setAttribute('data-xwg-actionbar', '1');
-      } else if (curPush) {
+      } else if (it.curPush) {
         bar.style.removeProperty('transform');
         bar.style.removeProperty('position');
         bar.style.removeProperty('z-index');
         bar.__xwgBarPush = 0;
         bar.removeAttribute('data-xwg-actionbar');
+        changed = true;
       }
     });
+    // 位移变化后重算推文高度：transform 不动文档流，ResizeObserver 只盯 container、不会因行位移触发。
+    // compensateHeight 只改 root 的 minHeight、不改 container 尺寸，故不会自激。
+    if (changed) compensateHeight(root, container);
   }
   function unfixActionBars(root) {
     if (!root) return;
