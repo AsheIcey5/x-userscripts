@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.12
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.12：详情页宫格下方残留空白排查——加 ?xwgdiag 坐标诊断（宫格底→统计行间距、容器链各层高度）。
+// @version      1.7.13
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.13：修复「闪一下又恢复大段空白」——媒体框高度改用属性+样式表锁定，React 重渲染抹不掉了。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.12: 详情页宫格下方空白诊断（?xwgdiag 输出 GAP/WALK 坐标）。1.7.11: 高度补偿双向 + 收窄扣内边距。1.7.10: 修复整页被拉全屏/侧栏消失。
+// @changelog    1.7.13: 详情页宫格下方大段空白反复回来 → 媒体框高度改由 CSS 变量+属性锁定（!important 优先于内联样式），React 重渲染无法覆盖。1.7.12: 加 ?xwgdiag 坐标探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -276,6 +276,25 @@
       '  inset:auto !important;',
       '}',
       '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
+      // ★ v1.7.13：媒体框高度改用「属性 + 样式表」锁定，而不是内联 style。
+      //   原因（真机实测）：给媒体框写的 style.minHeight/height 会被 X 的 React 重渲染抹掉
+      //   ——表现就是用户说的"先变成宫格样式，闪一下又恢复成大段空白"。
+      //   实例：grid=153-533（宫格正常）但 article=65-859、minH=-（我的 min-height 已消失），
+      //   多出的 326px 是 X 自己重新写回的预留高度。
+      //   现在用 --xwg-h 变量 + 属性选择器，样式表里的 !important 优先级高于内联样式，
+      //   React 只会改它自己的内联值，改不动这里的规则。
+      '[data-xwg-frame="1"]{',
+      '  min-height:var(--xwg-h) !important;',
+      '  height:var(--xwg-h) !important;',
+      '  max-height:var(--xwg-h) !important;',
+      '  overflow:hidden !important;',
+      '}',
+      '/* 只长高不收窄时用这组：保留原 height，仅把最小高度提到宫格底 */',
+      '[data-xwg-frame="1"][data-xwg-frame-mode="grow"]{',
+      '  height:auto !important;',
+      '  max-height:none !important;',
+      '  overflow:visible !important;',
+      '}',
       '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
       '[data-xwg-grid="1"][data-xwg-cols="3"]{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}',
       '[data-xwg-grid="1"][data-xwg-cols="4"]{grid-template-columns:repeat(4,minmax(0,1fr)) !important;}',
@@ -598,12 +617,11 @@
       if (el.__xwgFrameH !== need || el.__xwgFrameShrunk !== shrunk) {
         el.__xwgFrameH = need;
         el.__xwgFrameShrunk = shrunk;
-        el.style.setProperty('min-height', need + 'px', 'important');
-        if (shrunk) {
-          el.style.setProperty('height', need + 'px', 'important');
-          el.style.setProperty('max-height', need + 'px', 'important');
-          el.style.setProperty('overflow', 'hidden', 'important');
-        }
+        // ★ v1.7.13：改用属性 + CSS 变量锁定高度（内联 style 会被 React 重渲染抹掉，
+        //   造成"闪一下又恢复空白"）。data 属性改动不触发本脚本的 MutationObserver。
+        el.style.setProperty('--xwg-h', need + 'px');
+        el.setAttribute('data-xwg-frame', '1');
+        el.setAttribute('data-xwg-frame-mode', shrunk ? 'shrink' : 'grow');
       }
       if (frames.indexOf(el) === -1) frames.push(el);
     }
@@ -611,8 +629,14 @@
   function releaseFrames(container) {
     var frames = (container && container.__xwgFrames) || [];
     frames.forEach(function (el) {
-      if (!el || !el.style) return;
-      ['min-height', 'height', 'max-height', 'overflow'].forEach(function (p) { el.style.removeProperty(p); });
+      if (!el) return;
+      if (el.style) {
+        ['min-height', 'height', 'max-height', 'overflow', '--xwg-h'].forEach(function (p) { el.style.removeProperty(p); });
+      }
+      if (el.removeAttribute) {
+        el.removeAttribute('data-xwg-frame');
+        el.removeAttribute('data-xwg-frame-mode');
+      }
       el.__xwgFrameH = 0;
       el.__xwgFrameShrunk = false;
     });
