@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.20
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.18：修复主页往下滚动时突然出现超长空白——高度补偿公式自我包含导致 min-height 正反馈（真机曾涨到 87805px），现改用"只用尺寸、不用位置"的几何反推，并加自愈清理历史污染值。
+// @version      1.7.21
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.20: 修复主页(与详情页结构不同)残留空白。真机实测主页那层是 h462/pt0/pb462/mh=auto —— 高度 100% 来自 padding-bottom（X 的 % 宽高比占位框），但它内部挂着播放器等额外节点，被 frameIsMediaOnly 判定为"非纯媒体框"而整层跳过，padding 永远清不掉，残留 118px 空白。改为按结构特征识别：padding-bottom 占自身高度 >50% 即认定为宽高比占位框，直接收窄并清 padding；同时宽度比对改用含 padding 的实际宽度，避免被误跳过。1.7.19: 修复 er 未定义 ReferenceError。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
+// @changelog    1.7.21: 修复 v1.7.20 在详情页造成的回归（gap=-367、祖先层被压成 h=0）。根因是 isAspectBox 的宽度判据过松——详情页那层 pb=0 却被允许收窄，把子元素压塌。现收紧为：padding-bottom 占自身高度 >50% 且 >=20px 才认定为宽高比占位框，宽度差超 40px 一律跳过；另给 dead 加上限（不超过框高本身），避免负 margin 漂移。新增双形态测试页 gen_dual_test.py（主页占位框形态 + 详情页 pb=0 形态），10/10 PASS：gapsA=2,1,1 gapsB=2，七轮采样零增长。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈（曾涨到 87805px）。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -742,17 +742,25 @@
       //   收窄它只会消除空白，不可能压扁真正的布局容器。
       var padBottomPx = parseFloat(cs.paddingBottom) || 0;
       var isAspectBox = padBottomPx > 20 && curH > 0 && (padBottomPx / curH) > 0.5;
+      // ★ v1.7.20 安全红线：宽高比占位框里**不能有实际内容子节点**，否则收窄它会压塌内容。
+      //   真机回归证据：详情页第 4/5 层被压成 h=0px、统计行跑到宫格上方（gap=-367），
+      //   就是因为把"含文字的容器"错认成占位框收窄了。
+      //   占位框的特征是"自身高度全靠 padding，内部只有一层绝对定位的媒体轨道"，
+      //   所以要求：文字内容与宫格文字内容一致（没有额外文案）。
+      if (isAspectBox) {
+        var ownTxt = (el.textContent || '').replace(/\s+/g, '');
+        var gridTxt = (container.textContent || '').replace(/\s+/g, '');
+        if (ownTxt !== gridTxt) isAspectBox = false;
+      }
       if (shrunk && !isAspectBox && !frameIsMediaOnly(el, container)) continue; // 收窄只对媒体框类层生效
       // v1.7.10：收窄只对"宽度和宫格差不多"的框生效，避免压扁横向布局容器、挤掉侧栏
       if (shrunk) {
         var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-        // v1.7.19：宽高比占位框用"含 border-box 的实际宽度"比对，不能扣 padding
-        //   （X 这类框常同时带百分比左右 padding，扣掉后会与宫格宽差出很多而被误跳过）
+        // v1.7.20：宽高比占位框用"含 padding 的实际宽度"比对；其余仍用扣掉 padding 的内容宽。
+        //   但两者都必须通过宽度校验——之前给 isAspectBox 开了"宽度差大也放行"的口子，
+        //   导致收窄到错误层、把内容压成 0 高（详情页 gap=-367 的回归）。已撤销该例外。
         var cmpW = isAspectBox ? el.getBoundingClientRect().width : (el.clientWidth - padX);
-        if (Math.abs(cmpW - gr.width) > 40) {
-          // 宽度差太多但确实是宽高比占位框时，仍允许收窄（它一定在宫格的正上方/外层）
-          if (!isAspectBox) continue;
-        }
+        if (Math.abs(cmpW - gr.width) > 40) continue;
       }
       if (!el.__xwgFid) el.__xwgFid = 'f' + (++frameSeq);
       el.setAttribute('data-xwg-fid', el.__xwgFid);
@@ -763,7 +771,10 @@
       //   改用负 margin-bottom 把多占的【流空间】收回。
       //   注意：负 margin 不改变元素自身高度，所以每轮读数稳定 → dead 天然幂等，不累加。
       var curH2 = Math.round(el.getBoundingClientRect().height);
-      var dead = shrunk ? Math.max(0, curH2 - need) : 0;
+      // v1.7.20：dead 绝不能超过"这一层自身高度"，否则负 margin 会把后续内容整体提上去，
+      //   表现为统计行跑到宫格上方（真机出现过 gap=-367）。同时不超过 need 之上的合理余量。
+      var deadRaw = shrunk ? Math.max(0, curH2 - need) : 0;
+      var dead = Math.min(deadRaw, Math.max(0, curH2 - 4));
       var prev = frameCss[el.__xwgFid];
       if (!prev || prev.h !== need || prev.mode !== (shrunk ? 'shrink' : 'grow') ||
           Math.abs((prev.dead || 0) - dead) > 2) {
