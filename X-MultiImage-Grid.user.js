@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.7
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.7：图片自适应放大——按张数挑列数（1→1、2→2、3→3、4→2×2、5~9→3 列、10+→4 列），6 张由 4+2 改为 3×2、7 张由 4+3 改为 3+3+1（末图自动居中），单格从 1/4 栏宽涨到 1/3 栏宽；想要固定列数可在油猴菜单把"宫格列数"切到 2/3/4。v1.7.6：修复操作栏与浏览量之间的大空白/浏览量掉行；清回自适应列数；回复框留白 44px。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0：补图递归深挖。v1.6.9：回复框间距。v1.6.8：操作栏 LCA 识别恢复点击。v1.6：纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.8
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.8：修复详情页「第 7 张图压住时间/浏览量、相关、操作栏」——X 给媒体区套的"预定高度"框装不下 3 行宫格，多出来的一行直接画在后面的兄弟节点上；现在实测宫格视觉高度并给媒体框设真实 min-height，后续内容按文档流排到图下方，同时撤掉旧版靠撑高整条推文/位移操作栏造成的空白；并取消 7 张图末行单图的居中（恢复常规靠左排列）。v1.7.7：列数自适应（4→2×2、5~9→3 列、10+→4 列）。v1.7.6：修复操作栏与浏览量之间的大空白/浏览量掉行。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0：补图递归深挖。v1.6.9：回复框间距。v1.6.8：操作栏 LCA 识别。v1.6：纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、7张=3+3+1末图居中、9张=3×3)、10张以上→4列；单格宽度由 1/4 栏宽增到 1/3，缩略图和视频更清楚。1.7.6: 修复操作栏与浏览量之间的大空白、浏览量掉行；清回自适应列数；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.3: 回复框 margin-top。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.8: 详情页图片盖住时间/浏览量、相关、操作栏 → 媒体框按宫格实际高度撑高，后续内容自然下移；取消 7 张图末行孤图居中；回复框与操作栏留白改为按实测操作栏位置计算。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、9张=3×3)、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白、浏览量掉行；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.3: 回复框 margin-top。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -216,7 +216,6 @@
   //     4→2            2×2 四宫格，比一排 4 张小图大一倍，也与 X 原生四宫格一致
   //     5~9→3          5=3+2、6=3×2、7=3+3+1、8=3+3+2、9=3×3，每格 1/3 栏宽（比 4 列大 ~35%）
   //     10+→4          再多只 4 列，避免单格窄到看不清
-  //   末行只剩一张时（如 7 张的 3+3+1）由 markLoneCell 把它挪到中间列，不留孤儿靠左。
   // 想要固定列数可在油猴菜单里把"宫格列数"切到 2/3/4。
   function colsFor(n) {
     if (cfg.columns && cfg.columns > 0) return cfg.columns;
@@ -226,19 +225,6 @@
     if (n === 4) return 2;
     if (n <= 9) return 3;
     return 4;
-  }
-
-  // v1.7.7：末行只剩一张时标 data-xwg-lone，由 CSS 把它放到中间列（2/3），
-  // 避免 7 张图排成 3+3+1 时最后一张孤零零贴在左边、看起来像漏图。
-  function markLoneCell(container, cards, cols) {
-    if (!container) return;
-    $$(':scope > [data-xwg-lone="1"]', container).forEach(function (el) {
-      el.removeAttribute('data-xwg-lone');
-    });
-    if (!cols || cols < 2 || cards.length < 2) return;
-    if (cards.length % cols !== 1) return;      // 末行 ≥2 张就算整齐
-    var last = cards[cards.length - 1];
-    if (last && last.setAttribute && last.parentNode === container) last.setAttribute('data-xwg-lone', '1');
   }
 
   /* 诊断浮层：实时显示脚本检测到多少组多图、每组几张，方便在真实页面排查 */
@@ -308,10 +294,6 @@
       '  align-content:start !important;',
       '  position:relative !important;',
       '  z-index:1 !important;',
-      '}',
-      '/* v1.7.7：末行只剩一张（如 7 张 3+3+1）时把它挪到中间列，不留孤儿贴左边 */',
-      '[data-xwg-grid="1"] > [data-xwg-cell="1"][data-xwg-lone="1"]{',
-      '  grid-column:2 / 3 !important;',
       '}',
       '[data-xwg-grid="1"] > [data-xwg-cell="1"]{',
       '  position:relative !important;',
@@ -506,6 +488,48 @@
     (list || []).forEach(function (el) { if (el && el.removeAttribute) el.removeAttribute('data-xwg-unclip'); });
   }
 
+  // ★ v1.7.8 详情页"图片压住时间/浏览量、相关、操作栏"的根因修复。
+  //   X 详情页给媒体区套了一层"预定高度"的框（固定 height / aspect-ratio，里面滚动轨道常是 absolute），
+  //   宫格换成 3 行后比这个预定高度高 → 多出来的那一行画在后续兄弟节点（时间/浏览量、相关、操作栏）上面。
+  //   v1.6.6 的做法是撑高 article 的 min-height：它只把"下一条推文"推下去，
+  //   article 内部的兄弟节点不会动 → 要么盖住、要么在底部留一大块空白（用户此前两次反馈的空白/挤占都是它）。
+  //   现在改为"让框自己长高"：实测宫格视觉底部，给宫格到 article 之间每个非 absolute/fixed 的祖先
+  //   设真实 min-height，后面的兄弟节点就按正常文档流被排到宫格下方。只碰高度，不碰 display/width/position。
+  //   幂等：need 由"宫格底 − 祖先顶"算出，与祖先当前高度无关，所以放大/缩小都能正确重算，不会累加。
+  function growMediaFrames(container) {
+    var root = tweetRootOf(container);
+    if (!root) return;
+    var gr = container.getBoundingClientRect();
+    if (!gr.height) return;
+    var frames = container.__xwgFrames || (container.__xwgFrames = []);
+    var el = container.parentElement;
+    for (var i = 0; el && el !== root && i < 4; i++, el = el.parentElement) {
+      var cs = window.getComputedStyle(el);
+      if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流，撑它没用
+      var er = el.getBoundingClientRect();
+      var need = Math.ceil(gr.bottom - er.top);
+      if (cs.boxSizing === 'content-box') {
+        need -= (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
+                (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+      }
+      if (need <= 0) continue;
+      if (el.__xwgFrameH !== need) {
+        el.__xwgFrameH = need;
+        el.style.setProperty('min-height', need + 'px', 'important');
+      }
+      if (frames.indexOf(el) === -1) frames.push(el);
+    }
+  }
+  function releaseFrames(container) {
+    var frames = (container && container.__xwgFrames) || [];
+    frames.forEach(function (el) {
+      if (!el || !el.style) return;
+      el.style.removeProperty('min-height');
+      el.__xwgFrameH = 0;
+    });
+    if (container) container.__xwgFrames = [];
+  }
+
   // cards 是 DOM 节点数组：已有的原始节点 + 为补齐而新建的节点。
   // ★ v1.6 核心：绝不移动/克隆任何原始节点。只在容器上加 data-xwg-grid，
   //   在每张卡片上加 data-xwg-cell，由 CSS 把它们排成 grid。
@@ -600,6 +624,8 @@
       root.__xwgMinH = 0;
     }
     container.__xwgHeightRoot = null;
+    // v1.7.8：撤掉给媒体框加的 min-height，恢复原生高度
+    releaseFrames(container);
   }
 
   // v1.6.7 结构无关修复「操作栏被挤进宫格空位、看得见但点不了」：
@@ -693,12 +719,21 @@
       cp = p;
     }
     if (!cp || cp === root) return;
-    // 找主推文里被下移的操作栏/统计行的最低视觉底
+    // 找主推文里"操作栏"的最低视觉底：优先用被 transform 下移过的（老路径），
+    // ★ v1.7.8：媒体框改成真实撑高后，操作栏回到正常文档流、不再有 data-xwg-actionbar，
+    //   此时改用 findActionBars 实测它当前的位置，保证回复框与它之间仍有 44px 舒适留白。
     var mb = -Infinity;
     $$('[data-xwg-actionbar="1"]', root).forEach(function (b) {
       var r = b.getBoundingClientRect();
       if (r.bottom > mb) mb = r.bottom;
     });
+    if (mb === -Infinity) {
+      findActionBars(root).forEach(function (b) {
+        if (!b || (b.getBoundingClientRect && b.getBoundingClientRect().height === 0)) return;
+        var r = b.getBoundingClientRect();
+        if (r.bottom > mb) mb = r.bottom;
+      });
+    }
     if (mb === -Infinity) {
       // 没有下移的操作栏：清掉之前可能施加的位移，还原
       if (cp.__xwgCpPush) {
@@ -729,6 +764,9 @@
   function fixActionBars(container) {
     var root = tweetRootOf(container);
     if (!root) return;
+    // ★ v1.7.8：先把"媒体框"按宫格实际高度撑起来，后面的兄弟节点（时间/浏览量、相关、操作栏、回复框）
+    //   才会被文档流排到宫格下方。必须在测量操作栏之前做，否则测到的是挤进图里的旧位置。
+    growMediaFrames(container);
     // v1.7.5：主页(个人主页/时间线)的 7 图宫格同样会把操作栏挤进宫格右侧空位(用户反馈"靠边")，
     //   所以主页和详情页都需要下移。v1.7.4 曾一刀切只对 /status/ 下移，导致主页操作栏回到右侧空位。
     //   v1.7.3 的"主页大空白"元凶不是下移本身，而是 fixReplyComposer 用 document 级兜底
@@ -845,7 +883,6 @@
       container.dataset.xwgCols = String(cols);
       cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
       applyFit(container, cards, cols);
-      markLoneCell(container, cards, cols);
       watchHeight(container); // 幂等也确保高度兜底在运行
       fixActionBars(container); // 幂等刷新操作栏修复
       return container;
@@ -857,8 +894,6 @@
     // 每张原始卡片打 cell 标记（属性改动，节点位置不变，React 无感）
     cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
     applyFit(container, cards, cols);
-    // v1.7.7：末行孤图居中
-    markLoneCell(container, cards, cols);
     // 放开媒体外层容器的限高，防止宫格溢出/盖住下一条推文
     container.__xwgAncestors = markAncestors(container);
     // 结构无关兜底：实测宫格溢出量撑高推文根（应对 absolute 媒体框等复杂结构）
@@ -882,7 +917,6 @@
     container.style.removeProperty('grid-template-columns');
     // 去掉卡片标记；新建的补齐卡片直接移除
     $$(':scope > [data-xwg-cell="1"]', container).forEach(function (c) {
-      c.removeAttribute('data-xwg-lone');
       if (c.__xwgCreated) { if (c.parentNode) c.parentNode.removeChild(c); }
       else c.removeAttribute('data-xwg-cell');
     });
