@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.28
+// @version      1.7.29
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.28：修复详情页容器内凭空多出一行（补上 grid-template-rows 复位）；高度补偿全部用"只用尺寸、不用位置"的几何反推，断开 min-height 正反馈。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.28: 修复详情页残留空白（真机 BOX 实测 innerDead=192 —— 3格3列本应只占1行187px，容器却高381=2行，第二行整个空着）。根因：CSS 只覆盖了 grid-template-columns，**漏了 grid-template-rows**。X 的媒体容器本身就是 grid（要排自己的轮播），带着预设行数，我们把卡片重排成宫格后行数模板仍是旧的 → 凭空多出一行高度。现补上 grid-template-rows:none / grid-auto-rows:auto，并同步清理内联与还原逻辑。1.7.27: 更新源问题说明。1.7.26: 修复 need 少算一整行(rowsN 依赖被污染的 cols)导致 gap=-175。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
+// @changelog    1.7.29: 诊断标题带版本号(XWG v1.7.29 DIAG)与 grid-template-rows/grid-auto-rows 实际值。这一轮我反复把"真机跑的还是旧副本"误判为"修复无效"——根因就是标题里没有版本号，读到旧数据也无从分辨。现在一眼可辨。1.7.28: 补 grid-template-rows 复位，修容器内凭空多出一行。1.7.27: 更新源说明。1.7.26: 修复 need 少算一整行导致 gap=-175。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -91,6 +91,9 @@
   var STYLE_ID = 'xwg-style';
   var FLAG_MARK = 'xwgFlagPatched';
   var GRID_MARK = 'xwgGridApplied';
+  // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
+  //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
+  var SCRIPT_VER = '1.7.29';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -1372,9 +1375,11 @@
             }
             kNode = kNode.nextElementSibling; kGuard++;
           }
-          window.__xwgLayoutDiag += ' || BOX ch=' + container.clientHeight +
+          window.__xwgLayoutDiag += ' || BOX ver=' + SCRIPT_VER + ' ch=' + container.clientHeight +
             ' sh=' + container.scrollHeight +
             ' cssH=' + csG.height + ' mh=' + csG.minHeight +
+            ' gtr=' + (csG.gridTemplateRows || '-') +
+            ' gar=' + (csG.gridAutoRows || '-') +
             ' rows=' + (container.getAttribute('data-xwg-cols') || '?') +
             ' n=' + cN +
             ' cellTop=' + Math.round(cTop) + ' cellBot=' + Math.round(cBot) +
@@ -1983,7 +1988,7 @@ function healGiantMinHeight() {
       if (location.search.indexOf('xwgdiag') >= 0) {
         var gs = $$('[data-xwg-grid="1"]');
         var gd = gs.length ? gapProbe(gs[0]) : '|GAP-nogrid n=' + gs.length;
-        document.title = ('XWG-DIAG ' + (window.__xwgLayoutDiag || '') + gd).slice(0, 900);
+        document.title = ('XWG v' + SCRIPT_VER + ' DIAG ' + (window.__xwgLayoutDiag || '') + gd).slice(0, 900);
       }
     } catch (e) {}
     debugPanel();
