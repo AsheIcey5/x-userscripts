@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.13
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.13：修复「闪一下又恢复大段空白」——媒体框高度改用属性+样式表锁定，React 重渲染抹不掉了。
+// @version      1.7.14
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.14：真根因修复——X 用「百分比 padding-bottom」撑媒体框宽高比，只改 height 压不住，宫格下方始终留 ~124px 空白；现在连 padding 一起清零，并用样式表+属性锁高（重渲染也抹不掉）。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.13: 详情页宫格下方大段空白反复回来 → 媒体框高度改由 CSS 变量+属性锁定（!important 优先于内联样式），React 重渲染无法覆盖。1.7.12: 加 ?xwgdiag 坐标探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。
+// @changelog    1.7.14: 宫格下方空白反复回来 → 真根因是媒体框高度来自 padding-bottom(真机实测 505px) 而非 height；现在清零 padding-top/bottom + 用动态样式表按元素钉高，并把 v1.7.13 的 CSS 变量方案换掉（变量被 React 清掉后 var() 失效、声明整条作废，正是"闪一下回来"的机制）。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 坐标探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -276,23 +276,37 @@
       '  inset:auto !important;',
       '}',
       '/* 列数由 data-xwg-cols 驱动（data 属性不触发本脚本的 MutationObserver，避免自激循环） */',
-      // ★ v1.7.13：媒体框高度改用「属性 + 样式表」锁定，而不是内联 style。
-      //   原因（真机实测）：给媒体框写的 style.minHeight/height 会被 X 的 React 重渲染抹掉
-      //   ——表现就是用户说的"先变成宫格样式，闪一下又恢复成大段空白"。
-      //   实例：grid=153-533（宫格正常）但 article=65-859、minH=-（我的 min-height 已消失），
-      //   多出的 326px 是 X 自己重新写回的预留高度。
-      //   现在用 --xwg-h 变量 + 属性选择器，样式表里的 !important 优先级高于内联样式，
-      //   React 只会改它自己的内联值，改不动这里的规则。
+      // ★ v1.7.14：媒体框高度锁定 —— 关键是**同时压住 padding-bottom**。
+      //   真机实测（?xwgdiag 读到的真实数据）：
+      //     walk=153-535[h382 pb=0] > 153-535[h382] > 153-658[h505 pt=0 pb=505.312px]
+      //   X 是用「百分比 padding-bottom」撑出媒体框的宽高比（505.312px 正好≈宽度×比例），
+      //   不是用 height。所以只在 height/max-height 上做文章根本压不住：框仍是 505 高，
+      //   宫格 382 排在顶部，底部多出的 ~123px 就是用户看到的空白。
+      //   另外 v1.7.13 用的 var(--xwg-h) 有致命缺陷：变量写在内联 style 上，
+      //   React 重渲染清掉内联变量后 var() 解析失败 → 整条声明失效 → height 回退 auto，
+      //   于是"闪一下又恢复"。现在改为**纯属性值**（由 JS 写入 px），不依赖任何变量。
       '[data-xwg-frame="1"]{',
-      '  min-height:var(--xwg-h) !important;',
-      '  height:var(--xwg-h) !important;',
-      '  max-height:var(--xwg-h) !important;',
-      '  overflow:hidden !important;',
-      '}',
-      '/* 只长高不收窄时用这组：保留原 height，仅把最小高度提到宫格底 */',
-      '[data-xwg-frame="1"][data-xwg-frame-mode="grow"]{',
+      '  min-height:0 !important;',
       '  height:auto !important;',
       '  max-height:none !important;',
+      '  padding-top:0 !important;',
+      '  padding-bottom:0 !important;',
+      '  overflow:hidden !important;',
+      '  aspect-ratio:auto !important;',
+      '}',
+      // 收窄模式：把框的可用高度钉死成宫格高度（--xwg-h 仅作增强，缺失时 min-height 仍由下面兜底）
+      '[data-xwg-frame="1"][data-xwg-frame-mode="shrink"]{',
+      '  min-height:0 !important;',
+      '  height:auto !important;',
+      '  max-height:none !important;',
+      '  overflow:hidden !important;',
+      '}',
+      '[data-xwg-frame="1"][data-xwg-frame-mode="grow"]{',
+      '  min-height:0 !important;',
+      '  height:auto !important;',
+      '  max-height:none !important;',
+      '  padding-top:0 !important;',
+      '  padding-bottom:0 !important;',
       '  overflow:visible !important;',
       '}',
       '[data-xwg-grid="1"][data-xwg-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr)) !important;}',
@@ -588,6 +602,63 @@
     var extra = $$('a, button, [role="button"]', el).filter(function (n) { return !container.contains(n); });
     return extra.length === 0;                        // 框里有宫格以外的可点元素 → 可能含操作栏，别动
   }
+  // ★ v1.7.14：给媒体框按元素写"精确高度"的样式表（React 碰不到）。
+  //   为什么必须用样式表 + 属性，而不是 el.style：
+  //     ① X 是用「百分比 padding-bottom」撑媒体框宽高比的（真机实测 pb=505.312px），
+  //        只改 height/max-height 压不住它，框还是 505 高 → 宫格下方留出 ~124px 空白。
+  //        padding-bottom 必须一起清零。
+  //     ② 内联 style 会被 React 重渲染覆盖（用户看到"闪一下又恢复"），
+  //        而样式表规则带 !important，优先级高于内联，React 改不动。
+  //     ③ v1.7.13 把高度放在内联 CSS 变量里 → 变量被清掉后 var() 解析失败、整条声明失效，
+  //        这正是"闪一下回来"的直接机制。现在高度直接写死在样式表规则里，无变量依赖。
+  var frameSeq = 0;
+  var frameCss = {};   // fid -> { h:Number, mode:'shrink'|'grow' }
+  function frameStyleEl() {
+    var s = document.getElementById('xwg-frame-style');
+    if (!s) {
+      s = document.createElement('style');
+      s.id = 'xwg-frame-style';
+      s.setAttribute('data-xwg-frame-style', '1');
+      (document.head || document.documentElement).appendChild(s);
+    }
+    return s;
+  }
+  function paintFrames() {
+    var css = [];
+    Object.keys(frameCss).forEach(function (fid) {
+      var f = frameCss[fid];
+      if (!f || !f.h) return;
+      var sel = '[data-xwg-fid="' + fid + '"]';
+      // 两种模式共同的"拆掉 X 预留高度"部分：清 padding / max-height / aspect-ratio
+      var base = 'padding-top:0 !important;padding-bottom:0 !important;' +
+                 'max-height:none !important;aspect-ratio:auto !important;' +
+                 'box-sizing:border-box !important;';
+      if (f.mode === 'grow') {
+        // 框不够高：只把最小高度提到宫格底，高度仍由内容决定
+        css.push(sel + '{' + base + 'min-height:' + f.h + 'px !important;height:auto !important;overflow:visible !important;}');
+      } else {
+        // 框太胖：把高度钉死成宫格高度，并裁掉溢出
+        css.push(sel + '{' + base + 'min-height:0 !important;height:' + f.h + 'px !important;overflow:hidden !important;}');
+      }
+    });
+    var el = frameStyleEl();
+    var txt = css.join('\n');
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  function dropFrame(el) {
+    if (!el) return;
+    var fid = el.__xwgFid;
+    if (fid) {
+      delete frameCss[fid];
+      el.removeAttribute('data-xwg-fid');
+      el.removeAttribute('data-xwg-frame');
+      el.removeAttribute('data-xwg-frame-mode');
+      el.__xwgFid = null;
+    }
+    el.__xwgFrameH = 0;
+    el.__xwgFrameShrunk = false;
+  }
+
   function growMediaFrames(container) {
     var root = tweetRootOf(container);
     if (!root) return;
@@ -595,54 +666,50 @@
     if (!gr.height) return;
     var frames = container.__xwgFrames || (container.__xwgFrames = []);
     var el = container.parentElement;
+    var changed = false;
     for (var i = 0; el && el !== root && i < 4; i++, el = el.parentElement) {
       var cs = window.getComputedStyle(el);
       if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流
       var er = el.getBoundingClientRect();
       var need = Math.ceil(gr.bottom - er.top) + 1;
-      if (cs.boxSizing === 'content-box') {
-        need -= (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
-                (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-      }
+      // v1.7.14：need 只算"宫格底 − 祖先顶"，与祖先当前高度无关 → 幂等，长/缩都能重算
       if (need <= 0) continue;
-      var shrunk = need < Math.floor(er.height) - 4;
+      // 当前真实高度要扣掉 padding（X 用 padding 撑高，er.height 已含 padding）
+      var curH = Math.round(er.height);
+      var shrunk = need < curH - 4;
       if (shrunk && !frameIsMediaOnly(el, container)) continue; // 收窄只对纯媒体框生效
-      // v1.7.10：收窄只对"宽度和宫格差不多"的框生效。宽度明显更宽的祖先通常是横向布局容器，
-      //   给它设 height/overflow 会把整行压扁、连带挤掉侧栏。扣掉左右 padding 再比，避免
-      //   媒体框因为内边距被误判成"更宽的容器"而错过收窄（详情页宫格下方残留空白的来源）。
+      // v1.7.10：收窄只对"宽度和宫格差不多"的框生效，避免压扁横向布局容器、挤掉侧栏
       if (shrunk) {
         var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
         if (Math.abs(el.clientWidth - padX - gr.width) > 40) continue;
       }
-      if (el.__xwgFrameH !== need || el.__xwgFrameShrunk !== shrunk) {
+      if (!el.__xwgFid) el.__xwgFid = 'f' + (++frameSeq);
+      el.setAttribute('data-xwg-fid', el.__xwgFid);
+      el.setAttribute('data-xwg-frame', '1');
+      el.setAttribute('data-xwg-frame-mode', shrunk ? 'shrink' : 'grow');
+      var prev = frameCss[el.__xwgFid];
+      if (!prev || prev.h !== need || prev.mode !== (shrunk ? 'shrink' : 'grow')) {
+        frameCss[el.__xwgFid] = { h: need, mode: shrunk ? 'shrink' : 'grow' };
         el.__xwgFrameH = need;
         el.__xwgFrameShrunk = shrunk;
-        // ★ v1.7.13：改用属性 + CSS 变量锁定高度（内联 style 会被 React 重渲染抹掉，
-        //   造成"闪一下又恢复空白"）。data 属性改动不触发本脚本的 MutationObserver。
-        el.style.setProperty('--xwg-h', need + 'px');
-        el.setAttribute('data-xwg-frame', '1');
-        el.setAttribute('data-xwg-frame-mode', shrunk ? 'shrink' : 'grow');
+        changed = true;
       }
       if (frames.indexOf(el) === -1) frames.push(el);
     }
+    if (changed) paintFrames();
   }
   function releaseFrames(container) {
     var frames = (container && container.__xwgFrames) || [];
     frames.forEach(function (el) {
-      if (!el) return;
-      if (el.style) {
-        ['min-height', 'height', 'max-height', 'overflow', '--xwg-h'].forEach(function (p) { el.style.removeProperty(p); });
+      dropFrame(el);
+      if (el && el.style) {
+        ['min-height', 'height', 'max-height', 'overflow', '--xwg-h', 'padding-bottom', 'padding-top']
+          .forEach(function (p) { el.style.removeProperty(p); });
       }
-      if (el.removeAttribute) {
-        el.removeAttribute('data-xwg-frame');
-        el.removeAttribute('data-xwg-frame-mode');
-      }
-      el.__xwgFrameH = 0;
-      el.__xwgFrameShrunk = false;
     });
     if (container) container.__xwgFrames = [];
+    paintFrames();
   }
-
   // cards 是 DOM 节点数组：已有的原始节点 + 为补齐而新建的节点。
   // ★ v1.6 核心：绝不移动/克隆任何原始节点。只在容器上加 data-xwg-grid，
   //   在每张卡片上加 data-xwg-cell，由 CSS 把它们排成 grid。
