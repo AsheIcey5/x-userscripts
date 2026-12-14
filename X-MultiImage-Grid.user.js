@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.15
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.15：换策略——不再跟 X 抢 height/padding（border-box 下物理上压不动，压了 7 版都无效），改用负 margin 回收多占的流空间，实测 gap 1px 且重渲染后稳定。
+// @version      1.7.16
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.16：新增空白带扫描诊断（?xwgdiag 会报出推文里每一段没有任何内容的纵向区间及其上下元素）。v1.7.15：用负 margin+clip-path 根治媒体框残留空白。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.15: 宫格下空白顽疾的最终解。实测确认：被标记那层 h=505.312px、pb=505.312px（高度 100% 来自 padding-bottom），且在 box-sizing:border-box 下 height 与 max-height 都**不能**小于 padding 之和 —— 所以此前 v1.7.8~v1.7.14 一路压 height/max-height/padding 全部物理无效，这是同一错误的重复。本版改为不压缩框，用负 margin-bottom 把多占的流空间收回（margin 是 X 不声明的属性，无层叠之争），并做实测闭环校验。1.7.14: 清 padding + 样式表钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。
+// @changelog    1.7.16: 诊断增强——?xwgdiag 增加"空白带扫描"，把推文内所有实际可见内容（含 clip-path/overflow 裁剪后的真实可见范围）合并后，报出每一段 >=20px 的无内容区间及它的上下边界元素，用于精确定位残留空白。1.7.15: 负 margin+clip-path 根治媒体框残留空白（border-box 下 height/max-height 压不过 padding）。1.7.14: 清 padding+样式表钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。1.7.8: 详情页 3 行溢出。1.7.7: 列数自适应。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -1582,6 +1582,9 @@
         (document.body || document.documentElement).appendChild(box);
       }
       if (box.textContent !== txt) box.textContent = txt;
+      // v1.7.16：把同样的完整文本挂到 window，供读取（标题会被截断到 900 字符）
+      window.__xwgProbeText = txt;
+      document.documentElement.setAttribute('data-xwg-probe-text', txt.slice(0, 4000));
     } catch (e) {}
   }
   function gapProbe(container) {
@@ -1616,12 +1619,88 @@
         ' | frames=' + ((container.__xwgFrames || []).length) +
         ' | compCalls=' + (window.__xwgCompCalls || 0);
       var txt = head + '\n' + lines.join('\n');
+      // ★★★ v1.7.16 空白带扫描（这是定位"中间还有空白"最直接的手段）：
+      //   做法：在推文章节内，把所有"有实际可见内容"的元素的可视纵向区间收集起来
+      //   （注意用 clip-path / overflow 裁剪后的实际可见范围，而不是元素盒子的范围），
+      //   然后自上而下找"连续没有任何可见内容"的区间 —— 那就是用户看到的空白。
+      //   并报出每个空白带上下边界分别是哪个元素，直接指出是谁造成的。
+      try {
+        var rr0 = root.getBoundingClientRect();
+        var arts = root.matches && root.matches('[role="article"],article') ? root
+                 : root.querySelector('[role="article"],article') || root;
+        var ar0 = arts.getBoundingClientRect();
+        var vis = [];   // {t,b,label}
+        var all = arts.querySelectorAll('*');
+        for (var vi = 0; vi < all.length; vi++) {
+          var vn = all[vi];
+          // 元素本身若被 display:none 跳过
+          var vcs = window.getComputedStyle(vn);
+          if (vcs.display === 'none' || vcs.visibility === 'hidden') continue;
+          var vr = vn.getBoundingClientRect();
+          if (vr.height < 3 || vr.width < 12) continue;
+          // 计算"实际可见"的纵向范围：先按 clip-path inset 裁，再按祖先 overflow:hidden 裁
+          var vt = vr.top, vb = vr.bottom;
+          var cp = vcs.clipPath || '';
+          if (/inset/.test(cp)) {
+            var nums = (cp.match(/-?[\d.]+/g) || []).map(parseFloat);
+            var topIn = 0, botIn = 0;
+            if (nums.length === 1) { topIn = botIn = nums[0]; }
+            else if (nums.length === 2) { topIn = botIn = nums[0]; }
+            else if (nums.length === 3) { topIn = nums[0]; botIn = nums[2]; }
+            else { topIn = nums[0]; botIn = nums[2]; }
+            vt += topIn; vb -= botIn;
+          }
+          // 祖先 overflow 裁剪
+          var anc = vn.parentElement, guard = 0;
+          while (anc && anc !== arts.parentElement && guard++ < 20) {
+            var acs = window.getComputedStyle(anc);
+            if (acs.overflow !== 'visible' || acs.overflowY !== 'visible') {
+              var aR = anc.getBoundingClientRect();
+              if (vt < aR.top) vt = aR.top;
+              if (vb > aR.bottom) vb = aR.bottom;
+            }
+            anc = anc.parentElement;
+          }
+          if (vb - vt < 3) continue;   // 被裁没了，不算内容
+          var lb = vn.tagName.toLowerCase();
+          if (vn.getAttribute('data-testid')) lb += '@' + vn.getAttribute('data-testid');
+          if (vn.getAttribute('role')) lb += '#' + vn.getAttribute('role');
+          var hasImg = vn.tagName === 'IMG' || vn.tagName === 'VIDEO' ||
+                       (vn.querySelector && vn.querySelector('img,video'));
+          if (hasImg) lb += '[media]';
+          vis.push({ t: Math.round(vt), b: Math.round(vb), label: lb });
+        }
+        // 找出所有的空白带：把可见区间按上边界排序，扫描相邻重叠合并后的缝隙
+        vis.sort(function (a, b) { return a.t - b.t; });
+        var merged = [];
+        vis.forEach(function (v) {
+          var last = merged[merged.length - 1];
+          if (last && v.t <= last.b) { if (v.b > last.b) last.b = v.b; }
+          else merged.push({ t: v.t, b: v.b, from: v.label });
+        });
+        var blanks = [];
+        for (var mi = 1; mi < merged.length; mi++) {
+          var gap0 = merged[mi].t - merged[mi - 1].b;
+          if (gap0 >= 20) {
+            blanks.push('[' + merged[mi - 1].b + '→' + merged[mi].t + ' =' + gap0 + 'px]' +
+              ' 上:' + merged[mi - 1].from + ' 下:' + merged[mi].from);
+          }
+        }
+        txt += '\nART ' + Math.round(ar0.top) + '-' + Math.round(ar0.bottom) + ' h' + Math.round(ar0.height) +
+               ' 可见块' + vis.length +
+               '\nBLANKS(>=20px) ' + (blanks.length ? blanks.join('  ||  ') : '无');
+        window.__xwgBlanks = blanks.length ? blanks.join(' || ') : 'NONE';
+        window.__xwgBlanksShort = blanks.length
+          ? blanks.map(function (s) { return s.split(' 上:')[0]; }).join(',')
+          : 'NONE';
+      } catch (eB) { txt += '\nBLANKS err ' + (eB.message || ''); }
       gapProbeOut(txt);
       return ' || GAP grid=' + Math.round(gr.top) + '-' + Math.round(gr.bottom) +
         ' statTop=' + stTop + ' gap=' + Math.round(stTop - gr.bottom) +
         ' qbTop=' + qbTop + ' art=' + Math.round(rr.top) + '-' + Math.round(rr.bottom) +
         ' minH=' + (root.style.minHeight || '-') + ' walk=' + lines.join(' > ') +
-        ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-');
+        ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-') +
+        ' || BLANK ' + (window.__xwgBlanks || '-');
     } catch (e) { gapProbeOut('PROBE err ' + (e.message || e)); return '|GAPerr ' + (e.message || ''); }
   }
 
