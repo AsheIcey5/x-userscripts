@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.19
+// @version      1.7.20
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.18：修复主页往下滚动时突然出现超长空白——高度补偿公式自我包含导致 min-height 正反馈（真机曾涨到 87805px），现改用"只用尺寸、不用位置"的几何反推，并加自愈清理历史污染值。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.19: 修复 v1.7.18 引入的 ReferenceError——改动时删掉了 `er` 变量但两处仍在引用（curH / curH2），导致 growMediaFrames 每轮抛错、祖先层完全不被处理（真机 mh=auto 佐证），主页 media 框 padding-bottom 撑出的 312px 空白无法消除。现改用 el.getBoundingClientRect() 直取，并静态校验函数内无未声明变量。1.7.18: 修复主页滚动 min-height 正反馈（曾涨到 87805px）。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.14: 清padding+钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
+// @changelog    1.7.20: 修复主页(与详情页结构不同)残留空白。真机实测主页那层是 h462/pt0/pb462/mh=auto —— 高度 100% 来自 padding-bottom（X 的 % 宽高比占位框），但它内部挂着播放器等额外节点，被 frameIsMediaOnly 判定为"非纯媒体框"而整层跳过，padding 永远清不掉，残留 118px 空白。改为按结构特征识别：padding-bottom 占自身高度 >50% 即认定为宽高比占位框，直接收窄并清 padding；同时宽度比对改用含 padding 的实际宽度，避免被误跳过。1.7.19: 修复 er 未定义 ReferenceError。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -731,11 +731,28 @@
       // 当前真实高度要扣掉 padding（X 用 padding 撑高，height 已含 padding）
       var curH = Math.round(el.getBoundingClientRect().height);
       var shrunk = need < curH - 4;
-      if (shrunk && !frameIsMediaOnly(el, container)) continue; // 收窄只对纯媒体框生效
+      // ★★★ v1.7.19 关键：判断"这一层是不是 X 的媒体框"，不能只看 frameIsMediaOnly。
+      //   真机主页实测：真正撑着 padding-bottom 的那层是
+      //     h=462.464px / pt=0px / pb=462.464px / mh=auto
+      //   —— 高度 100% 来自 padding-bottom，这正是 X 用「% padding 撑宽高比」的独有特征。
+      //   而这种层里往往还挂着播放器/标注等额外节点，frameIsMediaOnly（要求框内除宫格外无其他
+      //   可点元素）会把它判成"不是纯媒体框"而 continue 跳过 → 那层永远清不掉 padding，
+      //   主页就残留 118px 空白。
+      //   改用结构特征识别：padding-bottom 占自身高度 50% 以上 = 一定是宽高比占位框，
+      //   收窄它只会消除空白，不可能压扁真正的布局容器。
+      var padBottomPx = parseFloat(cs.paddingBottom) || 0;
+      var isAspectBox = padBottomPx > 20 && curH > 0 && (padBottomPx / curH) > 0.5;
+      if (shrunk && !isAspectBox && !frameIsMediaOnly(el, container)) continue; // 收窄只对媒体框类层生效
       // v1.7.10：收窄只对"宽度和宫格差不多"的框生效，避免压扁横向布局容器、挤掉侧栏
       if (shrunk) {
         var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-        if (Math.abs(el.clientWidth - padX - gr.width) > 40) continue;
+        // v1.7.19：宽高比占位框用"含 border-box 的实际宽度"比对，不能扣 padding
+        //   （X 这类框常同时带百分比左右 padding，扣掉后会与宫格宽差出很多而被误跳过）
+        var cmpW = isAspectBox ? el.getBoundingClientRect().width : (el.clientWidth - padX);
+        if (Math.abs(cmpW - gr.width) > 40) {
+          // 宽度差太多但确实是宽高比占位框时，仍允许收窄（它一定在宫格的正上方/外层）
+          if (!isAspectBox) continue;
+        }
       }
       if (!el.__xwgFid) el.__xwgFid = 'f' + (++frameSeq);
       el.setAttribute('data-xwg-fid', el.__xwgFid);
