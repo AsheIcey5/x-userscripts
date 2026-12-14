@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.26
+// @version      1.7.27
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
-// @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.26: 修复详情页 gap=-175 的真正根因——need 少算一整行。真机 grid 实测 381(2行×192)，但 need 被算成 192(1行)：三层各收缩 188px、合计上提 564px，统计行 359 被压到宫格上方。旧写法 rowsN=ceil(cells.length/colsN) 依赖 data-xwg-cols，真机上被污染成 1 时 rowsN 直接退化成 1。现改为①行数直接从格子真实相对位置数（同一行 top 相同，不同 top 值个数=真实行数），只依赖格子彼此关系、与 cols 属性无关；②cols≥2 时用 ceil(n/cols) 交叉校验取较大值；③兜底取 max(几何反推, 容器 clientHeight)，因为 grid 的 clientHeight 由格子决定、不受祖先 min-height 影响。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
+// @updateURL    https://cdn.jsdelivr.net/gh/AsheIcey5/x-userscripts@main/X-MultiImage-Grid.user.js
+// @downloadURL  https://cdn.jsdelivr.net/gh/AsheIcey5/x-userscripts@main/X-MultiImage-Grid.user.js
+// @changelog    1.7.27: 修复脚本无法自动更新的问题——@updateURL/@downloadURL 原指向 raw.githubusercontent.com，该域名有 CDN 缓存，推了 1.7.24~1.7.26 三个版本后仍持续返回旧内容（实测 API/jsDelivr 均为新版，唯独 raw 停在 1.7.24），导致 Tampermonkey「检查更新」永远拿不到修复。现改用 cdn.jsdelivr.net 作为更新源（实测能即时反映新版本）。1.7.26: 修复 need 少算一整行(rowsN 依赖被污染的 cols)导致详情页 gap=-175。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
