@@ -1391,6 +1391,35 @@
     }
   }
 
+  // v1.7.12 独立探针：不依赖任何分支，直接量"宫格底 → 统计行 / 回复框"之间的空白，
+  //   以及容器到推文根之间每一层的高度与内联样式（谁在撑空间）。
+  function gapProbe(container) {
+    try {
+      var root = tweetRootOf(container);
+      if (!root) return '';
+      var gr = container.getBoundingClientRect();
+      var st = root.querySelector('a[href$="/analytics"]');
+      var stTop = st ? Math.round(st.getBoundingClientRect().top) : -1;
+      var qb = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root);
+      var qbTop = qb ? Math.round(qb.getBoundingClientRect().top) : -1;
+      var walk = [], e = container.parentElement;
+      for (var w = 0; e && e !== root && w < 6; w++, e = e.parentElement) {
+        var cs = window.getComputedStyle(e);
+        var r = e.getBoundingClientRect();
+        walk.push(Math.round(r.top) + '-' + Math.round(r.bottom) +
+          '[' + cs.position + ',' + cs.display + ',mh=' + (cs.minHeight || 'auto') +
+          ',h=' + (cs.height || 'auto') + ',pb=' + (cs.paddingBottom || '0') +
+          ',ov=' + (cs.overflow || '') + ']');
+      }
+      var rr = root.getBoundingClientRect();
+      return ' || GAP grid=' + Math.round(gr.top) + '-' + Math.round(gr.bottom) +
+        ' statTop=' + stTop + ' gap=' + Math.round(stTop - gr.bottom) +
+        ' qbTop=' + qbTop + ' art=' + Math.round(rr.top) + '-' + Math.round(rr.bottom) +
+        ' minH=' + (root.style.minHeight || '-') + ' walk=' + walk.join(' > ') +
+        ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-');
+    } catch (e) { return '|GAPerr ' + (e.message || ''); }
+  }
+
   function run() {
     refreshStyle();
     if (cfg.viewerGrid) setupViewer();
@@ -1400,8 +1429,10 @@
     healOverflow();
     // v1.7.12 真机诊断：?xwgdiag 时把最近一次的布局数据写进标题（详情页空白排查用）
     try {
-      if (location.search.indexOf('xwgdiag') >= 0 && window.__xwgLayoutDiag) {
-        document.title = ('XWG-DIAG ' + window.__xwgLayoutDiag).slice(0, 900);
+      if (location.search.indexOf('xwgdiag') >= 0) {
+        var gs = $$('[data-xwg-grid="1"]');
+        var gd = gs.length ? gapProbe(gs[0]) : '';
+        document.title = ('XWG-DIAG ' + (window.__xwgLayoutDiag || '') + gd).slice(0, 900);
       }
     } catch (e) {}
     debugPanel();
