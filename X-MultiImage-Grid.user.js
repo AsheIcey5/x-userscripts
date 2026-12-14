@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.23
+// @version      1.7.24
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.22: 诊断增强——每层记录并打印"为什么没被处理"(SKIP:abs/need/notMedia/aspectTxt/w宽/格宽)与 FRAME:grow|shrink 标记。真机主页仍报 gap=85 且第4层 pb=h=343 却是 mh=auto，说明该层在循环里被某条判据拦下，靠推演猜错多次，改为让探针直接说出拦在哪条。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
+// @changelog    1.7.24: 修复详情页 gap=-175（统计行被提到宫格上方）。根因是 shrink 缺少前提校验：真机详情页前三层 h=380.9/pb=0，宫格内容只有 192，多出的 188px 是**真实内容**而非 padding 假空间，旧逻辑照样收窄 → 三层各 -188px 合计上提 564px。现要求 slack(curH-need) 必须能被 padding-bottom 解释，兜不住即判为真实内容、绝不压。新增 C 组测试（pb=0 且含真实文字），12/12 PASS：gapsA=2,1,1 gapsB=2 gapsC=39，七轮零增长。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -758,6 +758,20 @@
       if (shrunk && !isAspectBox && !frameIsMediaOnly(el, container)) {
         if (!el.__xwgSkip) el.__xwgSkip = 'notMedia';
         continue; // 收窄只对媒体框类层生效
+      }
+      // ★★★ v1.7.24 核心约束（真机详情页 gap=-175 的根因）：
+      //   shrink 的本质是"这层高出来的部分全是 padding 撑的假空间，用负 margin 收掉"。
+      //   所以必须要求 **多余空间能由 padding-bottom 解释**。
+      //   真机反例：详情页前三层 h=380.911px / pb=0px，宫格内容只有 192px，
+      //   多出的 188px 是**真实内容**（不是 padding）。旧逻辑照样 shrink，
+      //   三层各 -188px → 合计上提 564px → 统计行跑到宫格上方（gap=-175）。
+      //   规则：slack = curH - need；若 padBottomPx 兜不住 slack，说明这层有真内容，绝不压。
+      if (shrunk) {
+        var slack = curH - need;
+        if (slack > 4 && padBottomPx < slack - 4) {
+          el.__xwgSkip = 'slack' + Math.round(slack) + '/pb' + Math.round(padBottomPx);
+          continue;
+        }
       }
       // v1.7.10：收窄只对"宽度和宫格差不多"的框生效，避免压扁横向布局容器、挤掉侧栏
       if (shrunk) {
