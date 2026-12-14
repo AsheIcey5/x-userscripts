@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.2
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.2：详情页排版微调——"时间+浏览量"行(纯链接)此前没跟操作栏一起下移，被第7张图盖住；现在统计行与操作栏一起识别、按序堆叠不重叠，并把回复框留白 18→28px。v1.7.1：修复"只显示 6 张"根因——不再把官方网格判为"无需处理"而退场，统一接管铺开全部图。v1.7.0：补图改用有界递归深挖 React props/state 补齐折叠图。v1.6.9：详情页回复框间距按 box-sizing 精确撑高。v1.6.8：操作栏 LCA 识别恢复点击。v1.6：纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.3
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.3：修复详情页"发布你的回复"输入框与下移后的操作栏重叠——操作栏 transform 下移不占文档流，回复框仍贴原位置被压；改用真实 margin-top 推开整个回复框容器(占文档流，能带下一条推文一起走)，幂等且随操作栏位置自适应。v1.7.2：统计行随操作栏一起下移、按序堆叠不重叠。v1.7.1：修复"只显示6张"(不再跳过官方网格、铺开全部图)。v1.7.0: 补图递归深挖 React props/state。v1.6.9: 回复框间距 box-sizing 精确撑高。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.2: 详情页"时间+浏览量"行随操作栏一起下移(不再被第7张图盖住)、两行按序堆叠不重叠、回复框留白 18→28px。1.7.1: 不再跳过官方网格、铺开全部图。1.7.0: 补图递归深挖 props/state。1.6.9: 回复框间距。1.6.8: 操作栏 LCA 识别。1.6.6: 个人主页盖住下一条。1.6.3: 修复点击图片误触发下载。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.3: 详情页"发布你的回复"框与操作栏重叠——用真实 margin-top 推开回复框容器(占文档流、幂等、自适应)，不再压在一起。1.7.2: 统计行随操作栏下移不重叠。1.7.1: 不再跳过官方网格、铺开全部图。1.7.0: 补图递归深挖。1.6.9: 回复框间距。1.6.8: 操作栏 LCA 识别。1.6.6: 盖住下一条。1.6.3: 修复点击误触发下载。1.6: 纯 CSS 宫格免疫重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -634,6 +634,57 @@
     return out;
   }
 
+  // v1.7.3：详情页"发布你的回复"输入框与下移后的操作栏重叠修复。
+  // 根因：操作栏用 transform 下移到宫格下方（不占文档流），而回复框在文档流里仍紧挨原位置，
+  //       于是操作栏视觉上压在输入框那一行。用真实 margin-top 推开整个回复框容器即可。
+  // 幂等：__xwgCpPush 记录已施加的 margin；每次先还原到原始 top 再算目标，避免累加。
+  function fixReplyComposer(root) {
+    if (!root) return;
+    var ta = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root) ||
+             $('textarea[placeholder*="回复"]', document);
+    if (!ta) return;
+    // 找回复框容器：从 textarea 往上，取包含"添加媒体/表情/回复按钮"等工具栏的最小祖先
+    var cp = ta;
+    for (var i = 0; i < 5 && cp.parentElement && cp.parentElement !== root; i++) {
+      var p = cp.parentElement;
+      var nb = $$('button, [role="button"]', p).length;
+      if (nb >= 2) { cp = p; break; }
+      cp = p;
+    }
+    if (!cp || cp === root) return;
+    // 找主推文里被下移的操作栏/统计行的最低视觉底
+    var mb = -Infinity;
+    $$('[data-xwg-actionbar="1"]', root).forEach(function (b) {
+      var r = b.getBoundingClientRect();
+      if (r.bottom > mb) mb = r.bottom;
+    });
+    if (mb === -Infinity) {
+      // 没有下移的操作栏：清掉之前可能施加的位移，还原
+      if (cp.__xwgCpPush) {
+        cp.style.removeProperty('margin-top');
+        cp.__xwgCpPush = 0;
+        cp.removeAttribute('data-xwg-replybox');
+      }
+      return;
+    }
+    var cur = cp.__xwgCpPush || 0;
+    var origTop = cp.getBoundingClientRect().top - cur; // 还原到未推时的文档位置
+    var want = Math.ceil(mb + 20 - origTop); // 操作栏底 + 20px 留白
+    if (want <= 0) {
+      if (cur) {
+        cp.style.removeProperty('margin-top');
+        cp.__xwgCpPush = 0;
+        cp.removeAttribute('data-xwg-replybox');
+      }
+      return;
+    }
+    if (want !== cur) {
+      cp.style.setProperty('margin-top', want + 'px', 'important');
+      cp.__xwgCpPush = want;
+      cp.setAttribute('data-xwg-replybox', '1');
+    }
+  }
+
   function fixActionBars(container) {
     var root = tweetRootOf(container);
     if (!root) return;
@@ -685,6 +736,37 @@
     // 位移变化后重算推文高度：transform 不动文档流，ResizeObserver 只盯 container、不会因行位移触发。
     // compensateHeight 只改 root 的 minHeight、不改 container 尺寸，故不会自激。
     if (changed) compensateHeight(root, container);
+
+    // v1.7.3 关键修复：详情页"发布你的回复"框若与下移后的操作栏重叠，用真实 margin 把整个
+    // 回复框容器推到操作栏下方。用 margin（占文档流）而非 transform：能带着下一条推文一起走，
+    // 不会出现"操作栏压在输入框上"。幂等：记录累计 margin，基于还原后的原始 top 计算目标值。
+    fixReplyComposer(root);
+
+    // v1.7.3 诊断：把详情页关键元素的坐标/层级写进 window，供 ?xwgdiag 标题输出（不影响功能）。
+    try {
+      var qb = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root) ||
+               $('textarea[placeholder*="回复"]', document);
+      var chain = [];
+      if (qb) {
+        var e = qb;
+        for (var z = 0; z < 6 && e && e !== document.body; z++, e = e.parentElement) {
+          var role = (e.getAttribute && e.getAttribute('role')) ? '#' + e.getAttribute('role') : '';
+          var tid = (e.getAttribute && e.getAttribute('data-testid')) ? '@' + e.getAttribute('data-testid') : '';
+          chain.push((e.tagName || '').toLowerCase() + role + tid);
+        }
+      }
+      function rect2(el) {
+        if (!el) return 'na';
+        var b = el.getBoundingClientRect();
+        return Math.round(b.top) + '-' + Math.round(b.bottom);
+      }
+      window.__xwgLayoutDiag =
+        '|L host=' + rect2(container) +
+        ' art=' + rect2(root) + ' minH=' + (root.style.minHeight || '-') +
+        ' nItem=' + items.length + ' shift=' + Math.round(groupShift) +
+        ' qb=' + rect2(qb) + ' qbInArt=' + (qb && root.contains(qb) ? 1 : 0) +
+        ' chain=' + chain.join('>');
+    } catch (e) { window.__xwgLayoutDiag = '|L ERR ' + (e.message || ''); }
   }
   function unfixActionBars(root) {
     if (!root) return;
@@ -694,6 +776,11 @@
       el.style.removeProperty('z-index');
       el.__xwgBarPush = 0;
       el.removeAttribute('data-xwg-actionbar');
+    });
+    $$('[data-xwg-replybox="1"]', root).forEach(function (el) {
+      el.style.removeProperty('margin-top');
+      el.__xwgCpPush = 0;
+      el.removeAttribute('data-xwg-replybox');
     });
   }
 
@@ -1017,8 +1104,8 @@
     // v1.7.0 临时诊断：仅当 URL 带 ?xwgdiag 时把每组检测写进标题，便于真机无控制台时读取（DOM N/数据 N/补 N）
     try {
       if (location.search.indexOf('xwgdiag') >= 0) {
-        var dtitle = 'XWG-DIAG ' + detail.join(' | ') + ' || fiber=' + (window.__xwgDiag || '');
-        document.title = dtitle.slice(0, 240);
+        var dtitle = 'XWG-DIAG ' + detail.join(' | ') + (window.__xwgLayoutDiag || '') + ' || fiber=' + (window.__xwgDiag || '');
+        document.title = dtitle.slice(0, 300);
       }
     } catch (e) {}
   }
