@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.9
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.9：消掉首页「宫格与操作栏之间的大块空白」——X 会在轮播轨道/媒体容器上预留"单张大图"的高度（min-height/固定 height），3 张图排一行只占 200px，剩下 400+px 就空着；现在宫格容器自身清掉 min-height，纯媒体框按宫格实际高度双向贴合（高了撑、胖了收窄）。v1.7.8：修复详情页第 7 张图压住时间/浏览量、相关、操作栏；取消末行孤图居中。v1.7.7：列数自适应（4→2×2、5~9→3 列、10+→4 列）。v1.7.6：修复操作栏与浏览量之间的大空白/浏览量掉行。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0：补图递归深挖。v1.6.8：操作栏 LCA 识别。v1.6：纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.10
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.10：修复「整页被拉到全屏、左右功能栏消失」——宫格容器没有确定的宽度基准，1fr 在宽度由内容决定的父级（absolute 轮播轨道 / 不收缩 flex 轨道）里退化成图片固有宽度，三列各 800+px 把主栏撑破；现在给容器钉死实测父宽，宫格永不超出父级。同时修掉一处空数组取值抛错（会中断后续推文的宫格化）。v1.7.9：首页宫格与操作栏之间的大块空白。v1.7.8：详情页第 7 张图压住时间/浏览量/操作栏。v1.7.7：列数自适应（4→2×2、5~9→3 列）。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.9: 首页宫格下方的大块空白 → 宫格容器清掉 X 预留的 min-height，纯媒体框按宫格真实高度收窄（双向贴合）。1.7.8: 详情页图片盖住时间/浏览量、相关、操作栏 → 媒体框按宫格高度撑高；取消 7 张图末行孤图居中。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、9张=3×3)、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白、浏览量掉行；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.3: 回复框 margin-top。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.10: 整页被拉全屏/左右栏消失 → 宫格宽度钉死父级实测宽（min-width:0 + 可解析的 px 基准），不再让 1fr 退化成图片原始宽度；修 findActionBars 空数组导致的 TypeError（会中断后续推文处理）。1.7.9: 首页宫格下方空白 → 宫格容器清 min-height + 纯媒体框按宫格高度双向贴合。1.7.8: 详情页图片盖住时间/浏览量、相关、操作栏 → 媒体框按宫格高度撑高；取消 7 张图末行孤图居中。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、9张=3×3)、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白。1.7.5: 主页操作栏恢复下移。1.7.1: 不再跳过官方网格。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -285,7 +285,12 @@
       '  grid-gap:' + cfg.gap + 'px !important;',
       '  gap:' + cfg.gap + 'px !important;',
       '  width:100% !important;',
-      '  max-width:none !important;',
+      '  /* ★ v1.7.10：必须有确定的宽度下限，否则 1fr 在"宽度由内容决定"的父级里',
+      '     会退化成图片固有宽度（三列各 860px → 容器 2600px → 撑破主栏、左右侧栏被挤到视口外）。',
+      '     min-width:0 断开 min-content 循环；max-width:100% 保证永不超出父级宽度。 */',
+      '  min-width:0 !important;',
+      '  max-width:100% !important;',
+      '  box-sizing:border-box !important;',
       '  /* v1.7.9：X 会在轮播轨道/媒体容器上预留"单张大图"的 min-height（首页 3 图排一行时',
       '     宫格只有 200px、容器却占 660px → 宫格和操作栏之间一大块空白）。容器自身也必须清掉 */',
       '  min-height:0 !important;',
@@ -307,7 +312,9 @@
       '  display:block !important;',
       '  flex:0 0 auto !important;',
       '  width:100% !important;',
-      '  max-width:none !important;',
+      '  /* v1.7.10：格子也要断开 min-content（grid 项默认 min-width:auto），否则大图撑开列宽 */',
+      '  min-width:0 !important;',
+      '  max-width:100% !important;',
       '  height:auto !important;',
       '  min-height:0 !important;',
       '  margin:0 !important;',
@@ -321,6 +328,7 @@
       '[data-xwg-grid="1"] img{',
       '  display:block !important;',
       '  width:100% !important;',
+      '  max-width:100% !important;',
       '  height:auto !important;',
       '  max-height:none !important;',
       '  object-fit:contain !important;',
@@ -329,6 +337,7 @@
       '[data-xwg-grid="1"] video{',
       '  display:block !important;',
       '  width:100% !important;',
+      '  max-width:100% !important;',
       '  height:auto !important;',
       '  max-height:none !important;',
       '}',
@@ -441,12 +450,60 @@
 
   /* ============================ 通用：把一组原始卡片重排成宫格 ============================ */
 
+  // ★ v1.7.10：给宫格钉死宽度基准，修复"整页被拉到全屏、左右功能栏消失"。
+  //   现象：详情页 3 图，每格被撑到 ~860px、容器宽 ~2600px，主栏被撑破，X 的左右栏被推出视口。
+  //   根因：宫格容器的父级是"宽度由内容决定"的容器（absolute 轨道 / shrink-to-fit flex）。
+  //         `width:100%` 在这种父级里没有确定基准，`repeat(3,minmax(0,1fr))` 的 1fr 会退回
+  //         按 min-content（= 图片固有宽度）分配 → 容器越算越宽 → 页面横向溢出。
+  //   修法：从容器往上找第一个"宽度不超过视口"的祖先当作宽度基准，取它的内容宽度（clientWidth 减左右
+  //         padding），把容器宽度钉成 px。px 是确定值，1fr 立刻变成 (基准宽 - gap)/列数，循环被断开。
+  //         基准宽度变了（窗口缩放 / 侧栏展开）会重算；容器本来不超宽时不动它，避免干扰 X 原生布局。
+  function clampGridWidth(container) {
+    if (!container || !container.getBoundingClientRect) return;
+    var gr = container.getBoundingClientRect();
+    if (!gr.width) return;
+    var docW = document.documentElement.clientWidth || window.innerWidth || 0;
+    var base = 0, el = container.parentElement;
+    for (var i = 0; el && i < 8; i++, el = el.parentElement) {
+      if (el === document.body || el === document.documentElement) break;
+      var r = el.getBoundingClientRect();
+      if (r.width < 120) continue;
+      if (docW && r.width > docW - 4) continue; // 已被撑爆的祖先不能当基准，继续往上找
+      var cs = window.getComputedStyle(el);
+      var inner = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      if (inner >= 120) { base = inner; break; }
+    }
+    // 找不到合适基准（整条链都被撑爆）→ 用视口宽兜底，先保证不把页面撑破
+    if (!base && docW) base = docW - 40;
+    if (!base) return;
+    base = Math.floor(base);
+    var over = gr.width > base + 2;
+    var pinned = container.__xwgBaseW || 0;
+    if (!over && !pinned) return;        // 从未溢出也没钉过宽 → 不干预 X 原生布局
+    if (pinned === base) return;         // 已按这个基准钉过，不重复写（防自激）
+    container.__xwgBaseW = base;
+    container.style.setProperty('width', base + 'px', 'important');
+    container.style.setProperty('max-width', base + 'px', 'important');
+  }
+  function unclampGridWidth(container) {
+    if (!container || !container.style) return;
+    if (container.__xwgBaseW) {
+      container.style.removeProperty('width');
+      container.style.removeProperty('max-width');
+      container.__xwgBaseW = 0;
+    }
+  }
+
   // 统一缩略图：格子是正方形，高度由列宽决定（aspect-ratio 由 CSS 控制），
   // 不需要按视口算行高。这里只负责加/去 data-xwg-fit 标记。
   function applyFit(grid, cards, cols) {
-    if (!cfg.fitScreen) { grid.removeAttribute('data-xwg-fit'); return; }
-    grid.setAttribute('data-xwg-fit', '1');
-    grid.dataset.xwgRows = String(Math.ceil(cards.length / cols));
+    if (cfg.fitScreen) {
+      grid.setAttribute('data-xwg-fit', '1');
+      grid.dataset.xwgRows = String(Math.ceil(cards.length / cols));
+    } else {
+      grid.removeAttribute('data-xwg-fit');
+    }
+    clampGridWidth(grid);
   }
 
   // 窗口尺寸变化无需重算（正方形比例自适应列宽）；保留入口供菜单/兼容调用
@@ -454,6 +511,7 @@
     $$('[data-xwg-grid="1"]').forEach(function (grid) {
       if (cfg.fitScreen) grid.setAttribute('data-xwg-fit', '1');
       else grid.removeAttribute('data-xwg-fit');
+      clampGridWidth(grid); // 窗口尺寸变化 → 宽度基准重算
     });
   }
 
@@ -530,6 +588,9 @@
       if (need <= 0) continue;
       var shrunk = need < Math.floor(er.height) - 4;
       if (shrunk && !frameIsMediaOnly(el, container)) continue; // 收窄只对纯媒体框生效
+      // v1.7.10：收窄只对"宽度和宫格差不多"的框生效。宽度明显更宽的祖先通常是横向布局容器，
+      //   给它设 height/overflow 会把整行压扁、连带挤掉侧栏。
+      if (shrunk && Math.abs(el.clientWidth - gr.width) > 12) continue;
       if (el.__xwgFrameH !== need || el.__xwgFrameShrunk !== shrunk) {
         el.__xwgFrameH = need;
         el.__xwgFrameShrunk = shrunk;
@@ -828,31 +889,36 @@
       return { el: bar, baseTop: br.top - curPush, baseBottom: br.bottom - curPush, curPush: curPush };
     }).filter(Boolean);
     items.sort(function (a, b) { return a.baseTop - b.baseTop; });
+    // v1.7.10：items 可能为空（该推文没有可识别的操作栏，如某些转载/纯媒体卡片）。
+    //   旧代码直接取 items[0].baseTop → 抛 TypeError → 整个 gridify 循环被打断，
+    //   后续推文全部不再宫格化，页面停在半残状态。
     var anchor = items[0];
-    var inGrid = anchor.baseTop < cr.bottom - 4 && anchor.baseBottom > cr.top;
-    var groupShift = inGrid ? (Math.ceil(cr.bottom + 8 - anchor.baseTop)) : 0;
-    var changed = false;
-    items.forEach(function (it) {
-      var bar = it.el;
-      if (groupShift > 0) {
-        if (bar.__xwgBarPush !== groupShift) changed = true;
-        bar.__xwgBarPush = groupShift;
-        bar.style.setProperty('transform', 'translateY(' + groupShift + 'px)', 'important');
-        bar.style.setProperty('position', 'relative', 'important');
-        bar.style.setProperty('z-index', '5', 'important');
-        bar.setAttribute('data-xwg-actionbar', '1');
-      } else if (it.curPush) {
-        bar.style.removeProperty('transform');
-        bar.style.removeProperty('position');
-        bar.style.removeProperty('z-index');
-        bar.__xwgBarPush = 0;
-        bar.removeAttribute('data-xwg-actionbar');
-        changed = true;
-      }
-    });
-    // 位移变化后重算推文高度：transform 不动文档流，ResizeObserver 只盯 container、不会因行位移触发。
-    // compensateHeight 只改 root 的 minHeight、不改 container 尺寸，故不会自激。
-    if (changed) compensateHeight(root, container);
+    if (anchor) {
+      var inGrid = anchor.baseTop < cr.bottom - 4 && anchor.baseBottom > cr.top;
+      var groupShift = inGrid ? (Math.ceil(cr.bottom + 8 - anchor.baseTop)) : 0;
+      var changed = false;
+      items.forEach(function (it) {
+        var bar = it.el;
+        if (groupShift > 0) {
+          if (bar.__xwgBarPush !== groupShift) changed = true;
+          bar.__xwgBarPush = groupShift;
+          bar.style.setProperty('transform', 'translateY(' + groupShift + 'px)', 'important');
+          bar.style.setProperty('position', 'relative', 'important');
+          bar.style.setProperty('z-index', '5', 'important');
+          bar.setAttribute('data-xwg-actionbar', '1');
+        } else if (it.curPush) {
+          bar.style.removeProperty('transform');
+          bar.style.removeProperty('position');
+          bar.style.removeProperty('z-index');
+          bar.__xwgBarPush = 0;
+          bar.removeAttribute('data-xwg-actionbar');
+          changed = true;
+        }
+      });
+      // 位移变化后重算推文高度：transform 不动文档流，ResizeObserver 只盯 container、不会因行位移触发。
+      // compensateHeight 只改 root 的 minHeight、不改 container 尺寸，故不会自激。
+      if (changed) compensateHeight(root, container);
+    }
 
     // v1.7.3 关键修复：详情页"发布你的回复"框若与下移后的操作栏重叠，用真实 margin 把整个
     // 回复框容器推到操作栏下方。用 margin（占文档流）而非 transform：能带着下一条推文一起走，
@@ -924,7 +990,9 @@
     watchHeight(container);
     // 详情页操作栏防挤入宫格（首次 + 图片加载稳定后再测）
     fixActionBars(container);
-    [180, 600, 1400].forEach(function (d) { setTimeout(function () { fixActionBars(container); }, d); });
+    [180, 600, 1400].forEach(function (d) {
+      setTimeout(function () { clampGridWidth(container); fixActionBars(container); }, d);
+    });
 
     container.dataset[GRID_MARK] = '1';
     container.__xwgCellCount = cards.length;
@@ -939,6 +1007,7 @@
     container.removeAttribute('data-xwg-grid');
     container.removeAttribute('data-xwg-fit');
     container.style.removeProperty('grid-template-columns');
+    unclampGridWidth(container); // 撤销宽度钳制，把元素完璧归赵给 X
     // 去掉卡片标记；新建的补齐卡片直接移除
     $$(':scope > [data-xwg-cell="1"]', container).forEach(function (c) {
       if (c.__xwgCreated) { if (c.parentNode) c.parentNode.removeChild(c); }
