@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.0
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.0：修复"只显示 6 张"——X 现在 DOM 只渲染前 6 张、第 7+ 折叠进"+"，且完整媒体数据可能移到 React memoizedState(hooks) 或 tweet_results(复数) 等新路径；补图从"只查固定字段"改为有界递归深挖 props/state，把折叠的图补齐。v1.6.9：修复详情页"发布你的回复"紧贴操作栏——按 box-sizing 精确撑高 article 留舒适间距。v1.6.8：操作栏在真机用最近公共祖先(LCA)识别，恢复点赞/转发点击。v1.6.6：个人主页多图盖住下一条——ResizeObserver 撑高推文根。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
+// @version      1.7.1
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.1：修复"只显示 6 张"的真正根因——X 新版官方网格会把第 7+ 张用 CSS 藏起来并在末图叠"+"，旧逻辑把官方网格判为"无需处理"并标记 xwgSkipped，React 重渲染后永久放弃接管；现在不再跳过官方网格，统一接管解除裁剪、铺开全部图。v1.7.0：补图改用有界递归深挖 React props/state 把折叠图补齐。v1.6.9：修复详情页"发布你的回复"紧贴操作栏——按 box-sizing 精确撑高 article 留舒适间距。v1.6.8：操作栏在真机用最近公共祖先(LCA)识别，恢复点赞/转发点击。v1.6：纯 CSS 宫格，React 重渲染不破坏。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.0: 修复只显示6张——X 把第7+图折叠进+且媒体数据改放 hooks/新字段，补图改用有界递归深挖 props/state 补齐折叠图（含临时诊断标题，下版去掉）。1.6.9: 详情页回复框贴图——box-sizing 精确撑高 article 留间距。1.6.8: 操作栏 LCA 识别恢复点赞/转发。1.6.7: 操作栏防挤入宫格。1.6.6: 个人主页盖住下一条。1.6.3: 修复点击图片误触发下载。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.1: 修复只显示6张的真正根因——官方网格折叠7+图被旧逻辑跳过且标记后 React 重渲染永久放弃接管；改为不再跳过官方网格、统一接管铺开全部图。1.7.0: 补图改用有界递归深挖 props/state 补齐折叠图。1.6.9: 详情页回复框贴图——box-sizing 精确撑高 article。1.6.8: 操作栏 LCA 识别恢复点赞/转发。1.6.6: 个人主页盖住下一条。1.6.3: 修复点击图片误触发下载。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -946,21 +946,18 @@
       var allCards = cards.concat(extra);
       if (allCards.length < 2) return;
 
-      if (host.dataset[GRID_MARK] === '1' || host.dataset.xwgSkipped) {
+      // v1.7.1 关键修复：不再因"官方已是网格"而跳过。
+      // X 新版官方网格会把超出张数(第7+)用 CSS 藏起来、在末图叠 "+" 折叠——DOM 有节点但看不见。
+      // 旧逻辑把这种官方网格判为"无需处理"并标记 xwgSkipped=1，React 重渲染后脚本永久放弃接管，
+      // 于是永远停在 6 张(诊断: 数据7/有图7 却 [官方网格,跳过])。这正是"只显示6张"的根因。
+      // 现在：清除历史跳过标记，统一走 applyGrid（unclip 解除裁剪 + CSS grid 铺开全部图）。
+      if (host.dataset.xwgSkipped) { delete host.dataset.xwgSkipped; }
+      if (host.dataset[GRID_MARK] === '1') {
         // 已处理：幂等刷新标记。React 重渲染可能替换了卡片节点，重新打标记即可，不再动 DOM 结构
-        if (host.dataset[GRID_MARK] === '1') {
-          applied++;
-          var cols0 = colsFor(total);
-          applyGrid(host, allCards, cols0);
-          detail[detail.length - 1] += ' [已宫格·刷新]';
-        } else {
-          detail[detail.length - 1] += ' [官方网格,跳过]';
-        }
-        return;
-      }
-      if (cards.length >= 2 && !isInlineHorizontal(cards)) {
-        host.dataset.xwgSkipped = '1';
-        detail[detail.length - 1] += ' [官方网格,跳过]';
+        applied++;
+        var cols0 = colsFor(total);
+        applyGrid(host, allCards, cols0);
+        detail[detail.length - 1] += ' [已宫格·刷新]';
         return;
       }
       var cols = colsFor(total);
