@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.5
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.5：修复主页"操作栏靠边"且不留空白——主页 7 图宫格同样把操作栏挤进右侧空位，必须与详情页一样下移；v1.7.4 一刀切只让详情页下移导致主页靠边；v1.7.3 的主页大空白真因是 fixReplyComposer 用 document 级兜底误抓页面其它 textarea 给大容器加数百 px margin，现改为仅详情页、仅本推文内查找；详情页回复框留白 20→34px。v1.7.2：统计行随操作栏下移。v1.7.1：修复"只显示6张"。v1.7.0: 补图递归深挖。v1.6.9: 回复框间距。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.6
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.6：修复"操作栏和浏览量之间空出一大块、浏览量掉到下一行"——X 现在把浏览量链接和回复/转帖/点赞排在同一行，旧版把该链接外层小 wrapper 又当成独立"统计行"下移，与父操作栏的位移叠加成双倍；现在取消单独的统计行下移，并禁止对已被位移元素包含的节点重复位移；同时把历史存下的固定列数清回自适应；详情页回复框留白 34→44px。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0: 补图递归深挖。v1.6.9: 回复框间距。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.5: 主页操作栏恢复下移(不再靠边)且不留空白——大空白真因是回复框修复误抓 document 里的 textarea，改为仅详情页+仅本推文内查找；回复框留白 20→34px。1.7.4: (已撤销)仅详情页下移。1.7.3: 回复框 margin-top 推开。1.7.2: 统计行随操作栏下移。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6.3: 修复点击误触发下载。1.6: 纯 CSS 宫格免疫重渲染。
+// @changelog    1.7.6: 修复浏览量与操作栏之间的大空白/浏览量掉到下一行——取消独立统计行下移(浏览量本就在操作栏行内，位移被叠加了两次)，并禁止嵌套重复位移；清回自适应列数；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.4: (已撤销)。1.7.3: 回复框 margin-top。1.7.2: 统计行下移(已在 1.7.6 撤销)。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -74,6 +74,17 @@
       GM_setValue('fitScreen', true);
       cfg.fitScreen = true;
       GM_setValue('xwgFitMigrated162', true);
+    }
+  } catch (e) {}
+
+  // 一次性迁移：v1.7.6 把历史存下的固定列数清回"自适应"。
+  // X 改成官方 3 列网格后，若浏览器里存过 columns=3，脚本会一直按 3 列渲染，
+  // 与"多图 4 列换行"的预期不一致，也让高度/操作栏计算全部按错的列数走。
+  try {
+    if (!GM_getValue('xwgColsReset176', false)) {
+      GM_setValue('columns', 0);
+      cfg.columns = 0;
+      GM_setValue('xwgColsReset176', true);
     }
   } catch (e) {}
 
@@ -673,7 +684,7 @@
     }
     var cur = cp.__xwgCpPush || 0;
     var origTop = cp.getBoundingClientRect().top - cur; // 还原到未推时的文档位置
-    var want = Math.ceil(mb + 34 - origTop); // v1.7.5：操作栏底 + 34px 留白（用户仍觉紧，20→34）
+    var want = Math.ceil(mb + 44 - origTop); // v1.7.6：34→44px，回复框与操作栏之间再放开一档
     if (want <= 0) {
       if (cur) {
         cp.style.removeProperty('margin-top');
@@ -700,12 +711,22 @@
     if (!cr.height) return;
     // v1.7.2：操作栏 + 统计行(时间/浏览量)一起处理。两者在详情页都被 X 排进宫格右侧空位，
     // 旧版只修操作栏，统计行被第7张图盖住。收集后统一按"宫格底部 + 累计高度"依次堆叠，互不重叠。
-    var bars = findActionBars(root).concat(findStatRows(root));
+    // ★ v1.7.6：不再单独下移\"时间+浏览量\"行。
+    //   现在 X 把浏览量链接和 回复/转帖/点赞/书签/分享 排在同一行（同一个操作栏容器里），
+    //   旧版 findStatRows 会把该链接外面的小 wrapper 当成独立\"统计行\"，
+    //   于是它既被父操作栏 transform 一次、又被自己 transform 一次 → 位移翻倍，
+    //   表现为\"2.1万浏览\"掉到下一行、操作栏和它之间空出一大块（用户截图里的空白）。
+    //   操作栏整体下移时浏览量会跟着走，本就不需要单独处理。
+    var bars = findActionBars(root);
     var seen = [];
     bars = bars.filter(function (b) {
       if (!b || b === container || container.contains(b) || seen.indexOf(b) !== -1) return false;
       seen.push(b);
       return true;
+    });
+    // 绝不对\"已被另一个待位移元素包含的节点\"再施加位移（否则 transform 会叠加两次）
+    bars = bars.filter(function (b) {
+      return !bars.some(function (o) { return o !== b && o.contains(b); });
     });
     // v1.7.2 稳健算法：统计行与操作栏在同侧垂直排列，应保持【原有相对间距】一起平移到宫格下方。
     //   做法：算每行"基准 top"(当前视觉 top − 已施加 push) → 按基准 top 排序 →
