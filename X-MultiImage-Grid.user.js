@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.18
+// @version      1.7.19
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.18：修复主页往下滚动时突然出现超长空白——高度补偿公式自我包含导致 min-height 正反馈（真机曾涨到 87805px），现改用"只用尺寸、不用位置"的几何反推，并加自愈清理历史污染值。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.18: 修复主页"往下滚动突然一大段空白"。根因是高度补偿公式自我包含——need = rr.height + overflow（rr.height 已含上轮写入的 min-height），每轮在自己高度上再加一点，叠加 MutationObserver 反复触发，滚动时密集放大，真机实测 min-height 被喂到 87805px。现改为纯相对量（内容底边相对 article 顶），并用"行数×格子高+gap"反推内容高、完全不读纵向坐标，另加自愈清掉历史污染值。实测主页 8 轮滚动 min-height 由 18895 稳定到 1935 且零增长。1.7.17: 断开容器自身min-height正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.14: 清padding+钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
+// @changelog    1.7.19: 修复 v1.7.18 引入的 ReferenceError——改动时删掉了 `er` 变量但两处仍在引用（curH / curH2），导致 growMediaFrames 每轮抛错、祖先层完全不被处理（真机 mh=auto 佐证），主页 media 框 padding-bottom 撑出的 312px 空白无法消除。现改用 el.getBoundingClientRect() 直取，并静态校验函数内无未声明变量。1.7.18: 修复主页滚动 min-height 正反馈（曾涨到 87805px）。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.14: 清padding+钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -728,8 +728,8 @@
       // （min-height 只影响底，不影响顶），所以这个基准是幂等的。
       var need = Math.ceil(gr.top + contentH - el.getBoundingClientRect().top) + 1;
       if (need <= 0) continue;
-      // 当前真实高度要扣掉 padding（X 用 padding 撑高，er.height 已含 padding）
-      var curH = Math.round(er.height);
+      // 当前真实高度要扣掉 padding（X 用 padding 撑高，height 已含 padding）
+      var curH = Math.round(el.getBoundingClientRect().height);
       var shrunk = need < curH - 4;
       if (shrunk && !frameIsMediaOnly(el, container)) continue; // 收窄只对纯媒体框生效
       // v1.7.10：收窄只对"宽度和宫格差不多"的框生效，避免压扁横向布局容器、挤掉侧栏
