@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.10
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.10：修复「整页被拉到全屏、左右功能栏消失」——宫格容器没有确定的宽度基准，1fr 在宽度由内容决定的父级（absolute 轮播轨道 / 不收缩 flex 轨道）里退化成图片固有宽度，三列各 800+px 把主栏撑破；现在给容器钉死实测父宽，宫格永不超出父级。同时修掉一处空数组取值抛错（会中断后续推文的宫格化）。v1.7.9：首页宫格与操作栏之间的大块空白。v1.7.8：详情页第 7 张图压住时间/浏览量/操作栏。v1.7.7：列数自适应（4→2×2、5~9→3 列）。
+// @version      1.7.11
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.11：收掉详情页宫格下方残留的空白——高度补偿改为可增可减（图加载前后宫格变矮时不再把旧高度顶着），媒体框收窄时扣掉内边距再判断，避免因 20px 内边距被误判成"更宽的容器"而跳过收窄。v1.7.10：修复「整页被拉到全屏、左右功能栏消失」——宫格容器没有确定宽度基准，1fr 退化成图片固有宽度；并修掉空数组取值抛错（会中断后续推文的宫格化）。v1.7.9：首页宫格与操作栏之间的大块空白。v1.7.7：列数自适应（4→2×2、5~9→3 列）。v1.7.8：详情页图片压住时间/浏览量、操作栏。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.10: 整页被拉全屏/左右栏消失 → 宫格宽度钉死父级实测宽（min-width:0 + 可解析的 px 基准），不再让 1fr 退化成图片原始宽度；修 findActionBars 空数组导致的 TypeError（会中断后续推文处理）。1.7.9: 首页宫格下方空白 → 宫格容器清 min-height + 纯媒体框按宫格高度双向贴合。1.7.8: 详情页图片盖住时间/浏览量、相关、操作栏 → 媒体框按宫格高度撑高；取消 7 张图末行孤图居中。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、9张=3×3)、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白。1.7.5: 主页操作栏恢复下移。1.7.1: 不再跳过官方网格。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.11: 详情页宫格下方残留空白 → 高度补偿双向（可缩）+ 媒体框收窄扣内边距后判断。1.7.10: 整页被拉全屏/左右栏消失 → 宫格宽度钉死父级实测宽；修 findActionBars 空数组 TypeError；加页面横向溢出自愈。1.7.9: 首页宫格下方空白 → 宫格容器清 min-height + 纯媒体框双向贴合。1.7.8: 详情页图片盖住时间/浏览量/操作栏 → 媒体框按宫格高度撑高；取消末行孤图居中。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白。1.7.1: 不再跳过官方网格。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -589,8 +589,12 @@
       var shrunk = need < Math.floor(er.height) - 4;
       if (shrunk && !frameIsMediaOnly(el, container)) continue; // 收窄只对纯媒体框生效
       // v1.7.10：收窄只对"宽度和宫格差不多"的框生效。宽度明显更宽的祖先通常是横向布局容器，
-      //   给它设 height/overflow 会把整行压扁、连带挤掉侧栏。
-      if (shrunk && Math.abs(el.clientWidth - gr.width) > 12) continue;
+      //   给它设 height/overflow 会把整行压扁、连带挤掉侧栏。扣掉左右 padding 再比，避免
+      //   媒体框因为内边距被误判成"更宽的容器"而错过收窄（详情页宫格下方残留空白的来源）。
+      if (shrunk) {
+        var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        if (Math.abs(el.clientWidth - padX - gr.width) > 40) continue;
+      }
       if (el.__xwgFrameH !== need || el.__xwgFrameShrunk !== shrunk) {
         el.__xwgFrameH = need;
         el.__xwgFrameShrunk = shrunk;
@@ -659,19 +663,27 @@
                 (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
       }
       var needBar = (maxBottom + 28 - rr.top) - extra; // v1.7.2：18→28px，回复框不再紧贴操作栏
-      if (needBar > (root.__xwgMinH || 0)) {
+      // v1.7.10：允许缩小。图片未加载时宫格常先按大图算过一次高度，图加载完宫格变矮后，
+      //   旧逻辑只加不减，min-height 就一直顶在宫格下面留一大块空白（详情页宫格下方那条）。
+      //   6px 死区避免和 ResizeObserver 互相抖动。
+      if (Math.abs(needBar - (root.__xwgMinH || 0)) > 6) {
         root.__xwgMinH = needBar;
-        root.style.minHeight = needBar + 'px';
+        if (needBar > 0) root.style.minHeight = needBar + 'px';
+        else root.style.removeProperty('min-height');
       }
     } else {
       // 主页/时间线无下移操作栏：维持原逻辑，避免改动已正常的版面
       var overflow = maxBottom - rr.bottom;
       if (overflow > 2) {
         var need = rr.height + overflow + 4;
-        if (need > (root.__xwgMinH || 0)) {
+        if (Math.abs(need - (root.__xwgMinH || 0)) > 6) {
           root.__xwgMinH = need;
           root.style.minHeight = need + 'px';
         }
+      } else if (root.__xwgMinH) {
+        // v1.7.10：不再溢出时把历史补偿收回，避免残留 min-height 造成空白
+        root.__xwgMinH = 0;
+        root.style.removeProperty('min-height');
       }
     }
   }
