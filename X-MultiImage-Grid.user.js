@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.22
+// @version      1.7.23
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -1274,7 +1274,9 @@
           var r4 = e2.getBoundingClientRect();
           walk.push(Math.round(r4.top) + '-' + Math.round(r4.bottom) +
             '[' + c2.position + ',' + (c2.display || '') + ',mh=' + (c2.minHeight || 'auto') +
-            ',h=' + (c2.height || 'auto') + ',pt=' + (c2.paddingTop || '0') + ',pb=' + (c2.paddingBottom || '0') + ']');
+            ',h=' + (c2.height || 'auto') + ',pt=' + (c2.paddingTop || '0') + ',pb=' + (c2.paddingBottom || '0') + ']' +
+            (e2.getAttribute('data-xwg-frame') ? ' FRAME:' + e2.getAttribute('data-xwg-frame-mode') : '') +
+            (e2.__xwgSkip ? ' SKIP:' + e2.__xwgSkip : ''));
         }
         window.__xwgLayoutDiag += ' || GAP gridBottom=' + Math.round(gr2.bottom) +
           ' statTop=' + stTop + ' gap=' + Math.round(stTop - gr2.bottom) +
