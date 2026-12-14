@@ -1393,31 +1393,60 @@
 
   // v1.7.12 独立探针：不依赖任何分支，直接量"宫格底 → 统计行 / 回复框"之间的空白，
   //   以及容器到推文根之间每一层的高度与内联样式（谁在撑空间）。
+  //   结果同时写进标题和一个固定 DOM 节点（标题会被 gridifyInlineMedia 覆盖，DOM 节点更可靠）。
+  function gapProbeOut(txt) {
+    try {
+      var box = document.getElementById('xwg-probe');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'xwg-probe';
+        box.setAttribute('data-xwg-probe', '1');
+        box.style.cssText = 'position:fixed;left:0;bottom:0;z-index:2147483647;background:#fff;color:#000;' +
+          'font:11px/1.35 monospace;padding:4px;max-width:96vw;white-space:pre-wrap;border:2px solid #f00';
+        (document.body || document.documentElement).appendChild(box);
+      }
+      if (box.textContent !== txt) box.textContent = txt;
+    } catch (e) {}
+  }
   function gapProbe(container) {
     try {
       var root = tweetRootOf(container);
-      if (!root) return '';
+      if (!root) { gapProbeOut('PROBE no-root'); return ''; }
       var gr = container.getBoundingClientRect();
       var st = root.querySelector('a[href$="/analytics"]');
       var stTop = st ? Math.round(st.getBoundingClientRect().top) : -1;
       var qb = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root);
       var qbTop = qb ? Math.round(qb.getBoundingClientRect().top) : -1;
-      var walk = [], e = container.parentElement;
-      for (var w = 0; e && e !== root && w < 6; w++, e = e.parentElement) {
+      var lines = [];
+      var e = container.parentElement;
+      for (var w = 0; e && e !== root && w < 8; w++, e = e.parentElement) {
         var cs = window.getComputedStyle(e);
         var r = e.getBoundingClientRect();
-        walk.push(Math.round(r.top) + '-' + Math.round(r.bottom) +
-          '[' + cs.position + ',' + cs.display + ',mh=' + (cs.minHeight || 'auto') +
-          ',h=' + (cs.height || 'auto') + ',pb=' + (cs.paddingBottom || '0') +
-          ',ov=' + (cs.overflow || '') + ']');
+        lines.push(w + ' ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ' h' + Math.round(r.height) +
+          ' ' + cs.position + '/' + cs.display +
+          ' mh=' + cs.minHeight + ' h=' + cs.height + ' mhx=' + cs.maxHeight +
+          ' pt=' + cs.paddingTop + ' pb=' + cs.paddingBottom +
+          ' ov=' + cs.overflow + ' flex=' + cs.flexGrow + '/' + cs.flexBasis +
+          ' ar=' + (cs.aspectRatio || '-') +
+          (e.getAttribute('data-xwg-unclip') ? ' UNCLIP' : '') +
+          (e.getAttribute('data-testid') ? ' @' + e.getAttribute('data-testid') : ''));
       }
       var rr = root.getBoundingClientRect();
+      var head = 'PROBE grid=' + Math.round(gr.top) + '-' + Math.round(gr.bottom) +
+        ' h' + Math.round(gr.height) + ' | statTop=' + stTop +
+        ' gap=' + Math.round(stTop - gr.bottom) + ' | qbTop=' + qbTop +
+        ' | art=' + Math.round(rr.top) + '-' + Math.round(rr.bottom) + ' h' + Math.round(rr.height) +
+        ' minH=' + (root.style.minHeight || '-') +
+        ' | frames=' + ((container.__xwgFrames || []).length) +
+        ' | compCalls=' + (window.__xwgCompCalls || 0);
+      var txt = head + '\n' + lines.join('\n');
+      gapProbeOut(txt);
       return ' || GAP grid=' + Math.round(gr.top) + '-' + Math.round(gr.bottom) +
         ' statTop=' + stTop + ' gap=' + Math.round(stTop - gr.bottom) +
         ' qbTop=' + qbTop + ' art=' + Math.round(rr.top) + '-' + Math.round(rr.bottom) +
-        ' minH=' + (root.style.minHeight || '-') + ' walk=' + walk.join(' > ') +
+        ' minH=' + (root.style.minHeight || '-') + ' walk=' + lines.join(' > ') +
         ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-');
-    } catch (e) { return '|GAPerr ' + (e.message || ''); }
+    } catch (e) { gapProbeOut('PROBE err ' + (e.message || e)); return '|GAPerr ' + (e.message || ''); }
   }
 
   function run() {
