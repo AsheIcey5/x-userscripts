@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.8
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.8：修复详情页「第 7 张图压住时间/浏览量、相关、操作栏」——X 给媒体区套的"预定高度"框装不下 3 行宫格，多出来的一行直接画在后面的兄弟节点上；现在实测宫格视觉高度并给媒体框设真实 min-height，后续内容按文档流排到图下方，同时撤掉旧版靠撑高整条推文/位移操作栏造成的空白；并取消 7 张图末行单图的居中（恢复常规靠左排列）。v1.7.7：列数自适应（4→2×2、5~9→3 列、10+→4 列）。v1.7.6：修复操作栏与浏览量之间的大空白/浏览量掉行。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0：补图递归深挖。v1.6.9：回复框间距。v1.6.8：操作栏 LCA 识别。v1.6：纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.9
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.9：消掉首页「宫格与操作栏之间的大块空白」——X 会在轮播轨道/媒体容器上预留"单张大图"的高度（min-height/固定 height），3 张图排一行只占 200px，剩下 400+px 就空着；现在宫格容器自身清掉 min-height，纯媒体框按宫格实际高度双向贴合（高了撑、胖了收窄）。v1.7.8：修复详情页第 7 张图压住时间/浏览量、相关、操作栏；取消末行孤图居中。v1.7.7：列数自适应（4→2×2、5~9→3 列、10+→4 列）。v1.7.6：修复操作栏与浏览量之间的大空白/浏览量掉行。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0：补图递归深挖。v1.6.8：操作栏 LCA 识别。v1.6：纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.8: 详情页图片盖住时间/浏览量、相关、操作栏 → 媒体框按宫格实际高度撑高，后续内容自然下移；取消 7 张图末行孤图居中；回复框与操作栏留白改为按实测操作栏位置计算。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、9张=3×3)、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白、浏览量掉行；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.3: 回复框 margin-top。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.9: 首页宫格下方的大块空白 → 宫格容器清掉 X 预留的 min-height，纯媒体框按宫格真实高度收窄（双向贴合）。1.7.8: 详情页图片盖住时间/浏览量、相关、操作栏 → 媒体框按宫格高度撑高；取消 7 张图末行孤图居中。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列(6张=3×2、9张=3×3)、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白、浏览量掉行；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.3: 回复框 margin-top。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -286,6 +286,9 @@
       '  gap:' + cfg.gap + 'px !important;',
       '  width:100% !important;',
       '  max-width:none !important;',
+      '  /* v1.7.9：X 会在轮播轨道/媒体容器上预留"单张大图"的 min-height（首页 3 图排一行时',
+      '     宫格只有 200px、容器却占 660px → 宫格和操作栏之间一大块空白）。容器自身也必须清掉 */',
+      '  min-height:0 !important;',
       '  height:auto !important;',
       '  max-height:none !important;',
       '  overflow:visible !important;',
@@ -488,14 +491,26 @@
     (list || []).forEach(function (el) { if (el && el.removeAttribute) el.removeAttribute('data-xwg-unclip'); });
   }
 
-  // ★ v1.7.8 详情页"图片压住时间/浏览量、相关、操作栏"的根因修复。
-  //   X 详情页给媒体区套了一层"预定高度"的框（固定 height / aspect-ratio，里面滚动轨道常是 absolute），
-  //   宫格换成 3 行后比这个预定高度高 → 多出来的那一行画在后续兄弟节点（时间/浏览量、相关、操作栏）上面。
-  //   v1.6.6 的做法是撑高 article 的 min-height：它只把"下一条推文"推下去，
-  //   article 内部的兄弟节点不会动 → 要么盖住、要么在底部留一大块空白（用户此前两次反馈的空白/挤占都是它）。
-  //   现在改为"让框自己长高"：实测宫格视觉底部，给宫格到 article 之间每个非 absolute/fixed 的祖先
-  //   设真实 min-height，后面的兄弟节点就按正常文档流被排到宫格下方。只碰高度，不碰 display/width/position。
-  //   幂等：need 由"宫格底 − 祖先顶"算出，与祖先当前高度无关，所以放大/缩小都能正确重算，不会累加。
+  // ★ v1.7.8 起：媒体框"双向贴合"宫格实际高度（v1.7.9 补齐收窄）。
+  //   背景：X 在媒体区外面套一层"预定高度"的框。首页/时间线按单张大图预留（竖图约 3:4，
+  //   3 张图排一行只占 200px，剩下的 400 多 px 就空在宫格和操作栏之间——用户截图里的空白）；
+  //   详情页反过来，3 行宫格比预定高度高，多出来的一行画在后面的时间/浏览量、相关、操作栏上。
+  //   统一做法：实测宫格视觉底边 gr.bottom，对宫格到推文根之间每个非 absolute/fixed 的祖先：
+  //     · need > 当前高度 → 设 min-height（框长高，后续兄弟被文档流推下去，不再重叠）
+  //     · need < 当前高度 − 4 → 框太胖，收窄：height + max-height 设为 need。
+  //       收窄有风险（框里可能还有别的正文/按钮），所以加"只含媒体"白名单门槛：
+  //       框内除宫格以外不能有文字、链接、按钮、role=button；不满足就只长高不收窄。
+  //       收窄时同时 overflow:hidden，避免 X 预留高度用的"占位子元素"溢出画到下面的操作栏上。
+  //   幂等：need 只由"宫格底 − 祖先顶"决定，与祖先当前高度无关，所以长/缩都能重算，不会累加。
+  function frameIsMediaOnly(el, container) {
+    if (!el || !container) return false;
+    if (el.tagName === 'ARTICLE' || el.getAttribute('role') === 'article') return false;
+    var t = (el.textContent || '').replace(/\s+/g, '');
+    var ct = (container.textContent || '').replace(/\s+/g, '');
+    if (t !== ct) return false;                       // 框里有宫格以外的文字 → 不是纯媒体框
+    var extra = $$('a, button, [role="button"]', el).filter(function (n) { return !container.contains(n); });
+    return extra.length === 0;                        // 框里有宫格以外的可点元素 → 可能含操作栏，别动
+  }
   function growMediaFrames(container) {
     var root = tweetRootOf(container);
     if (!root) return;
@@ -505,17 +520,25 @@
     var el = container.parentElement;
     for (var i = 0; el && el !== root && i < 4; i++, el = el.parentElement) {
       var cs = window.getComputedStyle(el);
-      if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流，撑它没用
+      if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流
       var er = el.getBoundingClientRect();
-      var need = Math.ceil(gr.bottom - er.top);
+      var need = Math.ceil(gr.bottom - er.top) + 1;
       if (cs.boxSizing === 'content-box') {
         need -= (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
                 (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
       }
       if (need <= 0) continue;
-      if (el.__xwgFrameH !== need) {
+      var shrunk = need < Math.floor(er.height) - 4;
+      if (shrunk && !frameIsMediaOnly(el, container)) continue; // 收窄只对纯媒体框生效
+      if (el.__xwgFrameH !== need || el.__xwgFrameShrunk !== shrunk) {
         el.__xwgFrameH = need;
+        el.__xwgFrameShrunk = shrunk;
         el.style.setProperty('min-height', need + 'px', 'important');
+        if (shrunk) {
+          el.style.setProperty('height', need + 'px', 'important');
+          el.style.setProperty('max-height', need + 'px', 'important');
+          el.style.setProperty('overflow', 'hidden', 'important');
+        }
       }
       if (frames.indexOf(el) === -1) frames.push(el);
     }
@@ -524,8 +547,9 @@
     var frames = (container && container.__xwgFrames) || [];
     frames.forEach(function (el) {
       if (!el || !el.style) return;
-      el.style.removeProperty('min-height');
+      ['min-height', 'height', 'max-height', 'overflow'].forEach(function (p) { el.style.removeProperty(p); });
       el.__xwgFrameH = 0;
+      el.__xwgFrameShrunk = false;
     });
     if (container) container.__xwgFrames = [];
   }
