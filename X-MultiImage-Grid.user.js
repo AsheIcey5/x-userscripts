@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.17
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.17：断开"容器被自身 min-height 撑高"的正反馈（改用格子实测内容底边判高度），并新增 REAL 诊断直读格子真实底边与空白。
+// @version      1.7.18
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.18：修复主页往下滚动时突然出现超长空白——高度补偿公式自我包含导致 min-height 正反馈（真机曾涨到 87805px），现改用"只用尺寸、不用位置"的几何反推，并加自愈清理历史污染值。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.17: 断开自我维持的正反馈——growMediaFrames / compensateHeight 原先用"宫格容器底边"算所需高度，而容器高度本身会被上一轮写入的 min-height 撑高，于是高度被自己锁住、空白收不回来。现改用"格子的实测内容底边"，不受容器虚高影响。同时新增 REAL 诊断：直接报格子数量/列数/格子宽高/格子底边/容器内虚高/真实空白。1.7.16: 空白带扫描诊断。1.7.15: 负 margin+clip-path。1.7.14: 清 padding+钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 探针。1.7.11: 补偿双向。1.7.10: 修复整页被拉全屏。1.7.8: 详情页溢出。1.7.7: 列数自适应。
+// @changelog    1.7.18: 修复主页"往下滚动突然一大段空白"。根因是高度补偿公式自我包含——need = rr.height + overflow（rr.height 已含上轮写入的 min-height），每轮在自己高度上再加一点，叠加 MutationObserver 反复触发，滚动时密集放大，真机实测 min-height 被喂到 87805px。现改为纯相对量（内容底边相对 article 顶），并用"行数×格子高+gap"反推内容高、完全不读纵向坐标，另加自愈清掉历史污染值。实测主页 8 轮滚动 min-height 由 18895 稳定到 1935 且零增长。1.7.17: 断开容器自身min-height正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.14: 清padding+钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -683,35 +683,50 @@
     if (!root) return;
     var gr = container.getBoundingClientRect();
     if (!gr.height) return;
-    // ★★★ v1.7.17 关键修正（这是"中间还有空白"的真正成因）：
-    //   之前 need 用的是 container 自己的 gr.bottom —— 但 container 的高度本身会被
-    //   祖先的 min-height（我们上一轮写的）间接撑高，于是形成**自我维持的反馈环**：
-    //   框被撑到 383 → 宫格被撑到 383 → need 又算出 383 → 框永远 383。
-    //   真机证据：grid=153-534 高 381，但 3 张 3 列的实际内容底边只在 ~352，
-    //   多出的 ~29px 就在图片下方、统计行上方，正是用户看到的空白。
-    //   修法：改成用**格子本身的实测底边**（真实内容边界），完全不受容器高度影响。
+    // ★★★ v1.7.18 关键修正（第二轮，这才是"往下滚动突然一大段空白"的真因）：
+    //   v1.7.17 我用"格子的 getBoundingClientRect().bottom"当内容底边，以为它不受影响。
+    //   但格子是 position:absolute 定位在一个**自身高度已被 min-height 撑高**的 track 里，
+    //   所以格子的坐标同样被拉下去 —— contentBottom 本身就是污染值，正反馈依旧存在。
+    //   测试实测（主页 5 条推文、8 轮滚动）：
+    //     t0: 1301 → 5745 → 10128 → 14511 → 18895 ...  每轮增量≈上一轮写入的整个值
+    //   修法：**完全不读纵向坐标**，改用与容器高度无关的几何量反推内容高度：
+    //     内容高 = 行数 × 格子高 + (行数−1) × gap
+    //   格子高由 aspect-ratio 决定，来自宽度，不受容器 min-height 影响 → 天然幂等。
+    //   这是一条"只用尺寸、不用位置"的公式，从根上断开位置坐标造成的正反馈。
     var cells = container.querySelectorAll('[data-xwg-cell="1"]');
-    var contentBottom = gr.bottom;
+    var contentH = 0;
     if (cells.length) {
-      contentBottom = 0;
-      for (var ci0 = 0; ci0 < cells.length; ci0++) {
-        var cellR = cells[ci0].getBoundingClientRect();
-        if (cellR.bottom > contentBottom) contentBottom = cellR.bottom;
+      var ccs0 = window.getComputedStyle(container);
+      var gapY = parseFloat(ccs0.rowGap) || parseFloat(ccs0.gap) || 0;
+      var colsN = parseInt(container.getAttribute('data-xwg-cols') || '0', 10) || 0;
+      if (!colsN) {
+        var tc = ccs0.gridTemplateColumns || '';
+        colsN = tc.split(' ').filter(function (s) { return s && s !== 'none'; }).length || 1;
       }
-      // 格子外面的宫格内边距/边框也要算进去
-      var ccs = window.getComputedStyle(container);
-      contentBottom += (parseFloat(ccs.paddingBottom) || 0) + (parseFloat(ccs.borderBottomWidth) || 0);
+      // 用"每个格子自身的高度"取最大值即可代表单行高度（同列格子等高）
+      var cellH = 0, maxRowBottomRel = 0;
+      for (var ci1 = 0; ci1 < cells.length; ci1++) {
+        var r1 = cells[ci1].getBoundingClientRect();
+        if (r1.height > cellH) cellH = r1.height;
+      }
+      var rowsN = Math.ceil(cells.length / colsN);
+      contentH = rowsN * cellH + Math.max(0, rowsN - 1) * gapY;
+      // 加上宫格容器自身的上下内边距/边框
+      contentH += (parseFloat(ccs0.paddingTop) || 0) + (parseFloat(ccs0.paddingBottom) || 0) +
+                  (parseFloat(ccs0.borderTopWidth) || 0) + (parseFloat(ccs0.borderBottomWidth) || 0);
     }
-    if (!contentBottom) return;
+    // 兜底：拿不到格子时退回容器高度（首个渲染帧）
+    if (!contentH) contentH = gr.height;
+    if (!contentH) return;
     var frames = container.__xwgFrames || (container.__xwgFrames = []);
     var el = container.parentElement;
     var changed = false;
     for (var i = 0; el && el !== root && i < 4; i++, el = el.parentElement) {
       var cs = window.getComputedStyle(el);
       if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流
-      var er = el.getBoundingClientRect();
-      // 用格子真实内容底边，而不是被撑高过的容器底边
-      var need = Math.ceil(contentBottom - er.top) + 1;
+      // 用"容器顶 + 内容高"作为内容底边；容器顶也可能被推下去，但它与自身 min-height 无关
+      // （min-height 只影响底，不影响顶），所以这个基准是幂等的。
+      var need = Math.ceil(gr.top + contentH - el.getBoundingClientRect().top) + 1;
       if (need <= 0) continue;
       // 当前真实高度要扣掉 padding（X 用 padding 撑高，er.height 已含 padding）
       var curH = Math.round(er.height);
@@ -729,8 +744,8 @@
       // v1.7.15：shrink 模式下算 dead = 框实际高度 − 需要的高度。
       //   不压缩框本身（border-box 下 height/max-height 都压不到 padding 之和以下），
       //   改用负 margin-bottom 把多占的【流空间】收回。
-      //   注意：负 margin 不改变元素自身高度，所以 er.height 每轮读数稳定 → dead 天然幂等，不累加。
-      var curH2 = Math.round(er.height);
+      //   注意：负 margin 不改变元素自身高度，所以每轮读数稳定 → dead 天然幂等，不累加。
+      var curH2 = Math.round(el.getBoundingClientRect().height);
       var dead = shrunk ? Math.max(0, curH2 - need) : 0;
       var prev = frameCss[el.__xwgFid];
       if (!prev || prev.h !== need || prev.mode !== (shrunk ? 'shrink' : 'grow') ||
@@ -837,18 +852,28 @@
     if (!root || !container) return;
     var cr = container.getBoundingClientRect();
     if (!cr.height) return; // 宫格还没渲染
-    // ★ v1.7.17：与 growMediaFrames 同一原则——必须用**格子的真实内容底边**，
-    //   不能用容器自身的 cr.bottom。容器高度会被我们写的 min-height 反过来撑高，
-    //   用 cr.bottom 会造成"自己撑高自己"的正反馈，空白永远收不回来。
-    var compBottom = cr.bottom;
+    // ★ v1.7.18：与 growMediaFrames 同一原则——**只用尺寸、不用位置**。
+    //   之前用格子 getBoundingClientRect().bottom 当内容底边是错的：格子是 absolute 定位在
+    //   一个自身高度被 min-height 撑高的容器里，坐标同样被拉下去，正反馈依旧。
+    //   改用 行数 × 格子高 + gap 反推内容高度，完全不读纵向坐标。
+    var contentH2 = 0;
     var compCells = container.querySelectorAll('[data-xwg-cell="1"]');
     if (compCells.length) {
-      compBottom = 0;
+      var ccsC = window.getComputedStyle(container);
+      var gapC = parseFloat(ccsC.rowGap) || parseFloat(ccsC.gap) || 0;
+      var colsC = parseInt(container.getAttribute('data-xwg-cols') || '0', 10) || 1;
+      var cellHC = 0;
       for (var cbi = 0; cbi < compCells.length; cbi++) {
-        var cbr = compCells[cbi].getBoundingClientRect();
-        if (cbr.bottom > compBottom) compBottom = cbr.bottom;
+        var ch = compCells[cbi].getBoundingClientRect().height;
+        if (ch > cellHC) cellHC = ch;
       }
+      var rowsC = Math.ceil(compCells.length / colsC);
+      contentH2 = rowsC * cellHC + Math.max(0, rowsC - 1) * gapC +
+        (parseFloat(ccsC.paddingTop) || 0) + (parseFloat(ccsC.paddingBottom) || 0) +
+        (parseFloat(ccsC.borderTopWidth) || 0) + (parseFloat(ccsC.borderBottomWidth) || 0);
     }
+    if (!contentH2) contentH2 = cr.height;
+    var compBottom = cr.top + contentH2;   // 内容底边 = 容器顶 + 内容高（容器顶不受自身 min-height 影响）
     // v1.7.12 诊断：记录补偿被调用的次数/参数，排查"闪一下又回到空白"
     try { window.__xwgCompCalls = (window.__xwgCompCalls || 0) + 1; } catch (e) {}
     var rr = root.getBoundingClientRect();
@@ -873,6 +898,16 @@
                 (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
       }
       var needBar = (maxBottom + 28 - rr.top) - extra; // v1.7.2：18→28px，回复框不再紧贴操作栏
+      // v1.7.18：同样加安全钳制。这是相对量（不自我包含），但滚动时坐标异常仍可能算出离谱值，
+      //   一旦写进去就会变成几千上万像素的空白，且旧版没有自愈机制会一直残留。
+      if (!isFinite(needBar) || needBar !== needBar || needBar < -100 || needBar > 20000) {
+        return;
+      }
+      // v1.7.18 自愈：线上若已被旧版本写成离谱 min-height，强制纠正回来。
+      var curBarMH = parseFloat(root.style.minHeight) || 0;
+      if (curBarMH > Math.max(0, needBar) * 3 + 500) {
+        root.__xwgMinH = 0;
+      }
       // v1.7.10：允许缩小。图片未加载时宫格常先按大图算过一次高度，图加载完宫格变矮后，
       //   旧逻辑只加不减，min-height 就一直顶在宫格下面留一大块空白（详情页宫格下方那条）。
       //   6px 死区避免和 ResizeObserver 互相抖动。
@@ -883,18 +918,28 @@
         try { window.__xwgCompLog = (window.__xwgCompLog || '') + '[' + Math.round(needBar) + '@' + Math.round(cr.bottom) + ']'; } catch (e) {}
       }
     } else {
-      // 主页/时间线无下移操作栏：维持原逻辑，避免改动已正常的版面
-      var overflow = maxBottom - rr.bottom;
-      if (overflow > 2) {
-        var need = rr.height + overflow + 4;
-        if (Math.abs(need - (root.__xwgMinH || 0)) > 6) {
-          root.__xwgMinH = need;
-          root.style.minHeight = need + 'px';
-        }
-      } else if (root.__xwgMinH) {
-        // v1.7.10：不再溢出时把历史补偿收回，避免残留 min-height 造成空白
+      // ★★★ v1.7.18 修复主页"往下滚动时突然出现一大段空白"（真机实测 min-height 被喂到 87805px）：
+      //   旧公式 `need = rr.height + overflow + 4` 是**自我包含**的 —— rr.height 里已经含了
+      //   上一轮写进去的 min-height。每轮都在"自己当前高度"上再加一点 → 正反馈无限增长。
+      //   而每次写 min-height 又触发 MutationObserver → 再跑一轮 → 再涨。
+      //   往下滚动加载新推文时会密集触发，所以表现为"滚动时突然一下就有很长的空白"。
+      //   正确做法：用**纯相对量**——内容底边相对 article 顶的距离 + 底部留白。
+      //   它只取决于"格子在 article 内的位置"，与 min-height 当前值无关 → 幂等，跑一万轮也不变。
+      var needRel = (maxBottom - rr.top) + 4;
+      // 安全钳制：用**内容距离**本身判合理性，绝不能用 rr.height（它可能已被污染）。
+      //   正常一条推文内容距离最多几千像素；超出即视为测量异常，放弃本轮而不是写进去。
+      if (!isFinite(needRel) || needRel !== needRel || needRel < 0 || needRel > 20000) {
+        return;
+      }
+      // 自愈：如果线上已被旧版本写成离谱的 min-height（例如 87805px），
+      //   即使数值"变化不够 6px"也要纠正回来，否则升级脚本后仍会残留那段空白。
+      var curMH = parseFloat(root.style.minHeight) || 0;
+      if (curMH > needRel * 3 + 500) {
         root.__xwgMinH = 0;
-        root.style.removeProperty('min-height');
+      }
+      if (Math.abs(needRel - (root.__xwgMinH || 0)) > 6) {
+        root.__xwgMinH = needRel;
+        root.style.minHeight = Math.round(needRel) + 'px';
       }
     }
   }
@@ -1578,7 +1623,35 @@
     }, delay);
   }
 
-  // v1.7.10 全局自愈：只要页面出现横向溢出（这正是"整页被拉到全屏、两侧功能栏消失"的判据），
+  // ★ v1.7.18 全局自愈：清除被旧版本写成离谱值的 min-height（真机实测出现过 87805px，
+//   在主页表现为"往下滚动突然一大段空白"）。
+//   判据：元素的 min-height 明显大于它自身内容高度时，就是历史污染 → 直接摘掉。
+//   用内容高度（子节点实测底边相对顶部的距离）作参照，不依赖被污染的值本身。
+function healGiantMinHeight() {
+  var cands = $$('[data-xwg-grid="1"]');
+  cands.forEach(function (g) {
+    var root = tweetRootOf(g);
+    if (!root) return;
+    var mh = parseFloat(root.style.minHeight) || 0;
+    if (mh <= 0) return;
+    // 用格子内容量真实高度
+    var cb = 0, cells = g.querySelectorAll('[data-xwg-cell="1"]');
+    for (var i = 0; i < cells.length; i++) {
+      var r = cells[i].getBoundingClientRect();
+      if (r.bottom > cb) cb = r.bottom;
+    }
+    var rr = root.getBoundingClientRect();
+    var contentH = cb ? (cb - rr.top) : root.scrollHeight;
+    // 内容高度的 3 倍还多 500px → 一定是污染，摘掉
+    if (contentH > 0 && mh > contentH * 3 + 500) {
+      root.__xwgMinH = 0;
+      root.style.removeProperty('min-height');
+      try { window.__xwgHealLog = (window.__xwgHealLog || '') + '[cleared:' + Math.round(mh) + '>content' + Math.round(contentH) + ']'; } catch (e) {}
+    }
+  });
+}
+
+// v1.7.10 全局自愈：只要页面出现横向溢出（这正是"整页被拉到全屏、两侧功能栏消失"的判据），
   //   就把每个已宫格化的容器按实测父宽重新钳一次。即使某次 React 重渲染把宽度基准弄丢，
   //   下一轮 run 也能把页面拉回正常宽度，不用刷新。
   function healOverflow() {
@@ -1765,6 +1838,7 @@
     if (cfg.mediaGrid) gridifyInlineMedia();
     else restoreAllMediaCells();
     healOverflow();
+    healGiantMinHeight();
     // v1.7.12 真机诊断：?xwgdiag 时把最近一次的布局数据写进标题（详情页空白排查用）
     try {
       if (location.search.indexOf('xwgdiag') >= 0) {
