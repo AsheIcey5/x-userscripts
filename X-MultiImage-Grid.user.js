@@ -1188,6 +1188,10 @@
 
     var groupCount = 0, applied = 0, detail = [];
     Object.keys(groups).forEach(function (sid) {
+      // v1.7.10：单条推文结构异常（缺父节点、fiber 拿不到等）只跳过这一条，
+      //   绝不让异常冒到 forEach 外面 —— 旧版一次报错会中断整轮 gridify，
+      //   后续推文全部不宫格化，页面留在"图片按原始尺寸铺满、两侧栏被挤出"的半残状态。
+      try {
       var as = groups[sid];
       // 同一个 photo/N 可能同时在时间线卡片和图片预览里出现，按 href 去重
       var hrefSeen = {}, uniqLinks = [];
@@ -1282,6 +1286,9 @@
         applied++;
         detail[detail.length - 1] += ' → ' + cols + '列 ✓';
       }
+      } catch (e) {
+        detail.push('status ' + sid + ': 异常 ' + (e && e.message ? e.message : e));
+      }
     });
 
     dbgInfo = { groups: groupCount, applied: applied, detail: detail };
@@ -1318,12 +1325,34 @@
     }, delay);
   }
 
+  // v1.7.10 全局自愈：只要页面出现横向溢出（这正是"整页被拉到全屏、两侧功能栏消失"的判据），
+  //   就把每个已宫格化的容器按实测父宽重新钳一次。即使某次 React 重渲染把宽度基准弄丢，
+  //   下一轮 run 也能把页面拉回正常宽度，不用刷新。
+  function healOverflow() {
+    var de = document.documentElement;
+    if (!de) return;
+    var vw = de.clientWidth || window.innerWidth || 0;
+    if (vw && de.scrollWidth > vw + 8) {
+      $$('[data-xwg-grid="1"]').forEach(function (g) {
+        g.__xwgBaseW = 0;   // 清掉缓存，强制按当前父宽重算
+        clampGridWidth(g);
+        if (g.getBoundingClientRect().width > vw - 8) {
+          // 连父级都被撑爆、找不到合法基准 → 直接用视口宽兜底，先保证页面不被撑破
+          g.style.setProperty('width', (vw - 40) + 'px', 'important');
+          g.style.setProperty('max-width', (vw - 40) + 'px', 'important');
+          g.__xwgBaseW = vw - 40;
+        }
+      });
+    }
+  }
+
   function run() {
     refreshStyle();
     if (cfg.viewerGrid) setupViewer();
     else teardownViewer();
     if (cfg.mediaGrid) gridifyInlineMedia();
     else restoreAllMediaCells();
+    healOverflow();
     debugPanel();
   }
 
