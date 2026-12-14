@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.6
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.6：修复"操作栏和浏览量之间空出一大块、浏览量掉到下一行"——X 现在把浏览量链接和回复/转帖/点赞排在同一行，旧版把该链接外层小 wrapper 又当成独立"统计行"下移，与父操作栏的位移叠加成双倍；现在取消单独的统计行下移，并禁止对已被位移元素包含的节点重复位移；同时把历史存下的固定列数清回自适应；详情页回复框留白 34→44px。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0: 补图递归深挖。v1.6.9: 回复框间距。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.7
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.7：图片自适应放大——按张数选列数（4 张 2×2、5~6 张 3 列、9 张 3×3，7~8 张与 10+ 张 4 列），6 张由原来的 4+2 改成 3 列 2 行，每格从 1/4 栏宽涨到 1/3 栏宽；想要固定列数可在菜单切换。v1.7.6：修复操作栏与浏览量之间的大空白/浏览量掉行；清回自适应列数；回复框留白 44px。v1.7.5：主页操作栏恢复下移。v1.7.1：修复"只显示6张"。v1.7.0：补图递归深挖。v1.6.9：回复框间距。v1.6.8：操作栏 LCA 识别恢复点击。v1.6：纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.6: 修复浏览量与操作栏之间的大空白/浏览量掉到下一行——取消独立统计行下移(浏览量本就在操作栏行内，位移被叠加了两次)，并禁止嵌套重复位移；清回自适应列数；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.4: (已撤销)。1.7.3: 回复框 margin-top。1.7.2: 统计行下移(已在 1.7.6 撤销)。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫重渲染。
+// @changelog    1.7.7: 列数自适应放大——4张→2×2、5~6张→3列(6张=3×2)、9张→3×3、7~8张与10+张保持4列；单格宽度增大，图和视频更清楚。1.7.6: 修复操作栏与浏览量之间的大空白、浏览量掉行；清回自适应列数；回复框留白 34→44px。1.7.5: 主页操作栏恢复下移。1.7.3: 回复框 margin-top。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6: 纯 CSS 宫格免疫重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -209,14 +209,36 @@
     if (el.textContent !== css) el.textContent = css;
   }
 
+  // v1.7.7 自适应列数：按"每格尽量大"挑列数，列越少格子越大。
+  //   旧版 5~8 张一律 4 列 → 6 张排 4+2、7 张排 4+3，每格只有 1/4 栏宽（约 140px），用户反馈"图太小"。
+  //   现在按张数选列：
+  //     1→1、2→2、3→3   一张占满一行，最自然
+  //     4→2            2×2 四宫格，比一排 4 张小图大一倍，也与 X 原生四宫格一致
+  //     5~9→3          5=3+2、6=3×2、7=3+3+1、8=3+3+2、9=3×3，每格 1/3 栏宽（比 4 列大 ~35%）
+  //     10+→4          再多只 4 列，避免单格窄到看不清
+  //   末行只剩一张时（如 7 张的 3+3+1）由 markLoneCell 把它挪到中间列，不留孤儿靠左。
+  // 想要固定列数可在油猴菜单里把"宫格列数"切到 2/3/4。
   function colsFor(n) {
     if (cfg.columns && cfg.columns > 0) return cfg.columns;
-    // 自适应：每张图平分一行宽度。少图时一张更宽（2 张各占 1/2、3 张各占 1/3、4 张各占 1/4），
-    // 图片多时固定 4 列换行，行高由图片实际比例撑开（不强制正方形），整体上高随行数增减。
-    if (n <= 4) return n;   // 2→2 列、3→3 列、4→4 列，都各占满一行宽度
-    if (n <= 8) return 4;   // 5-8 张：4 列，1-2 行
-    if (n <= 12) return 4;  // 9-12 张：4 列，3 行
-    return 4;               // 更多：仍 4 列，继续换行
+    if (n <= 1) return 1;
+    if (n === 2) return 2;
+    if (n === 3) return 3;
+    if (n === 4) return 2;
+    if (n <= 9) return 3;
+    return 4;
+  }
+
+  // v1.7.7：末行只剩一张时标 data-xwg-lone，由 CSS 把它放到中间列（2/3），
+  // 避免 7 张图排成 3+3+1 时最后一张孤零零贴在左边、看起来像漏图。
+  function markLoneCell(container, cards, cols) {
+    if (!container) return;
+    $$(':scope > [data-xwg-lone="1"]', container).forEach(function (el) {
+      el.removeAttribute('data-xwg-lone');
+    });
+    if (!cols || cols < 2 || cards.length < 2) return;
+    if (cards.length % cols !== 1) return;      // 末行 ≥2 张就算整齐
+    var last = cards[cards.length - 1];
+    if (last && last.setAttribute && last.parentNode === container) last.setAttribute('data-xwg-lone', '1');
   }
 
   /* 诊断浮层：实时显示脚本检测到多少组多图、每组几张，方便在真实页面排查 */
@@ -286,6 +308,10 @@
       '  align-content:start !important;',
       '  position:relative !important;',
       '  z-index:1 !important;',
+      '}',
+      '/* v1.7.7：末行只剩一张（如 7 张 3+3+1）时把它挪到中间列，不留孤儿贴左边 */',
+      '[data-xwg-grid="1"] > [data-xwg-cell="1"][data-xwg-lone="1"]{',
+      '  grid-column:2 / 3 !important;',
       '}',
       '[data-xwg-grid="1"] > [data-xwg-cell="1"]{',
       '  position:relative !important;',
@@ -819,6 +845,7 @@
       container.dataset.xwgCols = String(cols);
       cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
       applyFit(container, cards, cols);
+      markLoneCell(container, cards, cols);
       watchHeight(container); // 幂等也确保高度兜底在运行
       fixActionBars(container); // 幂等刷新操作栏修复
       return container;
@@ -830,6 +857,8 @@
     // 每张原始卡片打 cell 标记（属性改动，节点位置不变，React 无感）
     cards.forEach(function (c) { if (c && c.setAttribute) c.setAttribute('data-xwg-cell', '1'); });
     applyFit(container, cards, cols);
+    // v1.7.7：末行孤图居中
+    markLoneCell(container, cards, cols);
     // 放开媒体外层容器的限高，防止宫格溢出/盖住下一条推文
     container.__xwgAncestors = markAncestors(container);
     // 结构无关兜底：实测宫格溢出量撑高推文根（应对 absolute 媒体框等复杂结构）
@@ -853,6 +882,7 @@
     container.style.removeProperty('grid-template-columns');
     // 去掉卡片标记；新建的补齐卡片直接移除
     $$(':scope > [data-xwg-cell="1"]', container).forEach(function (c) {
+      c.removeAttribute('data-xwg-lone');
       if (c.__xwgCreated) { if (c.parentNode) c.parentNode.removeChild(c); }
       else c.removeAttribute('data-xwg-cell');
     });
