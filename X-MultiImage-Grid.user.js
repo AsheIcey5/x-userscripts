@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.4
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.4：修复主页被撑出大块空白——v1.7.2/1.7.3 的"操作栏+统计行下移"逻辑本只该在详情页用，主页/时间线/个人主页/搜索页里它们本就在图片下方正常位置，误下移会把浏览量行推离操作栏并撑高推文；现在下移严格限制在详情页 URL(/status/)，其余页面保持 X 原生排版+宫格铺开。v1.7.3：详情页回复框用真实 margin-top 推开不再压操作栏。v1.7.2：统计行随操作栏下移。v1.7.1：修复"只显示6张"。v1.7.0: 补图递归深挖。v1.6.9: 回复框间距。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.5
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.5：修复主页"操作栏靠边"且不留空白——主页 7 图宫格同样把操作栏挤进右侧空位，必须与详情页一样下移；v1.7.4 一刀切只让详情页下移导致主页靠边；v1.7.3 的主页大空白真因是 fixReplyComposer 用 document 级兜底误抓页面其它 textarea 给大容器加数百 px margin，现改为仅详情页、仅本推文内查找；详情页回复框留白 20→34px。v1.7.2：统计行随操作栏下移。v1.7.1：修复"只显示6张"。v1.7.0: 补图递归深挖。v1.6.9: 回复框间距。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.4: 修复主页大块空白——操作栏/统计行下移严格限制在详情页(/status/)，主页/时间线/个人主页保持原生排版+宫格。1.7.3: 详情页回复框真实 margin-top 推开。1.7.2: 统计行随操作栏下移。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.9: 回复框间距。1.6.8: 操作栏 LCA 识别。1.6.3: 修复点击误触发下载。1.6: 纯 CSS 宫格免疫重渲染。
+// @changelog    1.7.5: 主页操作栏恢复下移(不再靠边)且不留空白——大空白真因是回复框修复误抓 document 里的 textarea，改为仅详情页+仅本推文内查找；回复框留白 20→34px。1.7.4: (已撤销)仅详情页下移。1.7.3: 回复框 margin-top 推开。1.7.2: 统计行随操作栏下移。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.8: 操作栏 LCA 识别。1.6.3: 修复点击误触发下载。1.6: 纯 CSS 宫格免疫重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -640,8 +640,12 @@
   // 幂等：__xwgCpPush 记录已施加的 margin；每次先还原到原始 top 再算目标，避免累加。
   function fixReplyComposer(root) {
     if (!root) return;
-    var ta = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root) ||
-             $('textarea[placeholder*="回复"]', document);
+    // ★ v1.7.5 关键修复：只在帖子详情页处理回复框。
+    //   v1.7.3 用 document 级兜底 $('textarea...', document) 抓页面任意 textarea，
+    //   主页/个人主页本身没有主帖回复框，却误抓到别的 textarea、给其祖先加了数百 px margin → 大块空白。
+    //   现在：①仅 /status/ 详情页运行；②只在 root(本推文)内查找，绝不越界到 document。
+    if (!/\/status\/\d+/.test(location.pathname)) return;
+    var ta = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root);
     if (!ta) return;
     // 找回复框容器：从 textarea 往上，取包含"添加媒体/表情/回复按钮"等工具栏的最小祖先
     var cp = ta;
@@ -669,7 +673,7 @@
     }
     var cur = cp.__xwgCpPush || 0;
     var origTop = cp.getBoundingClientRect().top - cur; // 还原到未推时的文档位置
-    var want = Math.ceil(mb + 20 - origTop); // 操作栏底 + 20px 留白
+    var want = Math.ceil(mb + 34 - origTop); // v1.7.5：操作栏底 + 34px 留白（用户仍觉紧，20→34）
     if (want <= 0) {
       if (cur) {
         cp.style.removeProperty('margin-top');
@@ -688,12 +692,10 @@
   function fixActionBars(container) {
     var root = tweetRootOf(container);
     if (!root) return;
-    // ★ v1.7.4 关键修复：操作栏/统计行下移只适用于帖子详情页（URL 含 /status/）。
-    //   详情页 X 把操作栏和"浏览量"行挤进宫格右侧空位，需要下移到图片下方；
-    //   但主页/时间线/个人主页/搜索页里它们本就在图片下方正常位置，强行下移会把
-    //   浏览量行推离操作栏、并让 compensateHeight 撑出一大块空白（用户反馈"主页变成这样"）。
-    //   这些页面一律跳过下移，保持 X 原生排版 + 宫格铺开。
-    if (!/\/status\/\d+/.test(location.pathname)) return;
+    // v1.7.5：主页(个人主页/时间线)的 7 图宫格同样会把操作栏挤进宫格右侧空位(用户反馈"靠边")，
+    //   所以主页和详情页都需要下移。v1.7.4 曾一刀切只对 /status/ 下移，导致主页操作栏回到右侧空位。
+    //   v1.7.3 的"主页大空白"元凶不是下移本身，而是 fixReplyComposer 用 document 级兜底
+    //   误抓了页面其它 textarea、给大容器加了数百 px margin —— 已在 fixReplyComposer 内修复。
     var cr = container.getBoundingClientRect();
     if (!cr.height) return;
     // v1.7.2：操作栏 + 统计行(时间/浏览量)一起处理。两者在详情页都被 X 排进宫格右侧空位，
@@ -750,8 +752,7 @@
 
     // v1.7.3 诊断：把详情页关键元素的坐标/层级写进 window，供 ?xwgdiag 标题输出（不影响功能）。
     try {
-      var qb = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root) ||
-               $('textarea[placeholder*="回复"]', document);
+      var qb = $('textarea[aria-label*="回复"], textarea[placeholder*="回复"]', root);
       var chain = [];
       if (qb) {
         var e = qb;
