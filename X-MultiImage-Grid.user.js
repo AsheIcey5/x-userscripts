@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.27
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
+// @version      1.7.28
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.28：修复详情页容器内凭空多出一行（补上 grid-template-rows 复位）；高度补偿全部用"只用尺寸、不用位置"的几何反推，断开 min-height 正反馈。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.27: 修复脚本无法自动更新的问题——@updateURL/@downloadURL 原指向 raw.githubusercontent.com，该域名有 CDN 缓存，推了 1.7.24~1.7.26 三个版本后仍持续返回旧内容（实测 API/jsDelivr 均为新版，唯独 raw 停在 1.7.24），导致 Tampermonkey「检查更新」永远拿不到修复。现改用 cdn.jsdelivr.net 作为更新源（实测能即时反映新版本）。1.7.26: 修复 need 少算一整行(rowsN 依赖被污染的 cols)导致详情页 gap=-175。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
+// @changelog    1.7.28: 修复详情页残留空白（真机 BOX 实测 innerDead=192 —— 3格3列本应只占1行187px，容器却高381=2行，第二行整个空着）。根因：CSS 只覆盖了 grid-template-columns，**漏了 grid-template-rows**。X 的媒体容器本身就是 grid（要排自己的轮播），带着预设行数，我们把卡片重排成宫格后行数模板仍是旧的 → 凭空多出一行高度。现补上 grid-template-rows:none / grid-auto-rows:auto，并同步清理内联与还原逻辑。1.7.27: 更新源问题说明。1.7.26: 修复 need 少算一整行(rowsN 依赖被污染的 cols)导致 gap=-175。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -313,6 +313,15 @@
       '[data-xwg-grid="1"][data-xwg-cols="3"]{grid-template-columns:repeat(3,minmax(0,1fr)) !important;}',
       '[data-xwg-grid="1"][data-xwg-cols="4"]{grid-template-columns:repeat(4,minmax(0,1fr)) !important;}',
       '[data-xwg-grid="1"][data-xwg-cols="5"]{grid-template-columns:repeat(5,minmax(0,1fr)) !important;}',
+      // ★★★ v1.7.28 关键：只覆盖了 columns，**漏掉了 rows**。
+      //   X 自己的媒体容器本来就是 grid（它要排自己的轮播），会带预设行数。
+      //   真机 BOX 实测：3 格 3 列本应只占 1 行（187px），但容器 ch=381 ≈ 2 行，
+      //   innerDead=192 —— 第二行整个空着，就是详情页那条残留空白。
+      //   这里把行模板一并复位成"由内容决定"，容器高度就只跟格子数有关。
+      '[data-xwg-grid="1"]{',
+      '  grid-template-rows:none !important;',
+      '  grid-auto-rows:auto !important;',
+      '}',
       '[data-xwg-grid="1"]{',
       '  display:grid !important;',
       '  grid-gap:' + cfg.gap + 'px !important;',
@@ -1432,6 +1441,7 @@
     container.removeAttribute('data-xwg-grid');
     container.removeAttribute('data-xwg-fit');
     container.style.removeProperty('grid-template-columns');
+    container.style.removeProperty('grid-template-rows'); // v1.7.28：行模板也复位
     unclampGridWidth(container); // 撤销宽度钳制，把元素完璧归赵给 X
     // 去掉卡片标记；新建的补齐卡片直接移除
     $$(':scope > [data-xwg-cell="1"]', container).forEach(function (c) {
