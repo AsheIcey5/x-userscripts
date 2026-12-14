@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.29
+// @version      1.7.30
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.28：修复详情页容器内凭空多出一行（补上 grid-template-rows 复位）；高度补偿全部用"只用尺寸、不用位置"的几何反推，断开 min-height 正反馈。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.29: 诊断标题带版本号(XWG v1.7.29 DIAG)与 grid-template-rows/grid-auto-rows 实际值。这一轮我反复把"真机跑的还是旧副本"误判为"修复无效"——根因就是标题里没有版本号，读到旧数据也无从分辨。现在一眼可辨。1.7.28: 补 grid-template-rows 复位，修容器内凭空多出一行。1.7.27: 更新源说明。1.7.26: 修复 need 少算一整行导致 gap=-175。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
+// @changelog    1.7.30: 修复主页再次出现的空白（真机 SKIP:w519/599 佐证）。根因是 v1.7.21 为修详情页回归，给 isAspectBox 也加了宽度校验（差>40px 即跳过），结果把主页那个占位框误伤——它宽 519、宫格宽 599 差 80，于是 pb=321.17px 的假空间永远清不掉。宽度差大是正常的：X 的占位框带百分比左右 padding，总宽本就不等于宫格宽。现改用**确定特征**识别占位框：内容区高度(curH−pt−pb)≤2px —— X 用 % padding 撑宽高比、框内只有绝对定位的媒体轨道，内容高恒为 0；含文字的容器内容高必 >0（v1.7.20 回归来源），两者可干净区分。占位框不再受宽度校验约束（内容为 0 的层收窄不可能压塌任何东西），非占位框仍保留该校验。1.7.29: 诊断带版本号。1.7.28: 补 grid-template-rows 复位。1.7.26: 修复 need 少算一整行。1.7.24: slack 必须能由 padding-bottom 解释。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.15: 负margin+clip-path。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -93,7 +93,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.29';
+  var SCRIPT_VER = '1.7.30';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -799,7 +799,15 @@
       //   改用结构特征识别：padding-bottom 占自身高度 50% 以上 = 一定是宽高比占位框，
       //   收窄它只会消除空白，不可能压扁真正的布局容器。
       var padBottomPx = parseFloat(cs.paddingBottom) || 0;
-      var isAspectBox = padBottomPx > 20 && curH > 0 && (padBottomPx / curH) > 0.5;
+      var padTopPx = parseFloat(cs.paddingTop) || 0;
+      // ★★★ v1.7.30：宽高比占位框的**确定特征**是「内容区高度恒为 0」。
+      //   X 用 % padding-bottom 撑宽高比，框里只有一层 position:absolute 的媒体轨道，
+      //   所以 curH − pt − pb ≈ 0。真机主页实测 h=321.17 / pt=0 / pb=321.17 → 内容高 0。
+      //   含文字的容器（v1.7.20 回归的来源）内容高必然 > 0，用这条就能干净区分，
+      //   不再需要拿"宽度差"这种间接指标去猜。
+      var contentBoxH = curH - padTopPx - padBottomPx;
+      var isAspectBox = padBottomPx > 20 && curH > 0 && (padBottomPx / curH) > 0.5 &&
+                        contentBoxH <= 2;
       // ★ v1.7.20 安全红线：宽高比占位框里**不能有实际内容子节点**，否则收窄它会压塌内容。
       //   真机回归证据：详情页第 4/5 层被压成 h=0px、统计行跑到宫格上方（gap=-367），
       //   就是因为把"含文字的容器"错认成占位框收窄了。
@@ -832,12 +840,18 @@
       if (shrunk) {
         var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
         // v1.7.20：宽高比占位框用"含 padding 的实际宽度"比对；其余仍用扣掉 padding 的内容宽。
-        //   但两者都必须通过宽度校验——之前给 isAspectBox 开了"宽度差大也放行"的口子，
-        //   导致收窄到错误层、把内容压成 0 高（详情页 gap=-367 的回归）。已撤销该例外。
-        var cmpW = isAspectBox ? el.getBoundingClientRect().width : (el.clientWidth - padX);
-        if (Math.abs(cmpW - gr.width) > 40) {
-          el.__xwgSkip = 'w' + Math.round(cmpW) + '/' + Math.round(gr.width);
-          continue;
+        // ★★★ v1.7.30 撤销 v1.7.21 那刀"isAspectBox 也必须过宽度校验"：
+        //   真机主页实测被它误伤 —— 占位框宽 519、宫格宽 599（差 80 > 40 阈值）→ SKIP:w519/599，
+        //   于是那层 pb=321.17px 的假空间永远清不掉，主页又冒出空白。
+        //   宽度差这么大是**正常的**：X 的占位框带百分比左右 padding，含 padding 的总宽本就不等于宫格宽。
+        //   安全的真正保证不是宽度，而是上面那条"内容区高度 ≤2px"的判据 —— 内容为 0 的层，
+        //   无论宽度差多少，收窄都不可能压塌任何东西。宽度校验只对"非占位框"层保留。
+        if (!isAspectBox) {
+          var cmpW = el.clientWidth - padX;
+          if (Math.abs(cmpW - gr.width) > 40) {
+            el.__xwgSkip = 'w' + Math.round(cmpW) + '/' + Math.round(gr.width);
+            continue;
+          }
         }
       }
       if (!el.__xwgFid) el.__xwgFid = 'f' + (++frameSeq);
