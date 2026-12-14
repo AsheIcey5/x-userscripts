@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.25
+// @version      1.7.26
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.25: 新增容器内部诊断 BOX —— 真机详情页 gap=-175/-367 时 grid 高 381 而格子只到 192，说明空白在**容器内部**（或统计行被裹进宫格），此前所有诊断都只量到容器边界，看不见这一层。BOX 直接输出 clientHeight/scrollHeight/css height/列数/格子数/格子实际顶底/innerDead(容器底−格子底)/article 直接子节点几何并标出哪个含宫格<G>。1.7.24: 修复详情页 gap=-175（slack 必须能由 padding-bottom 解释）。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。
+// @changelog    1.7.26: 修复详情页 gap=-175 的真正根因——need 少算一整行。真机 grid 实测 381(2行×192)，但 need 被算成 192(1行)：三层各收缩 188px、合计上提 564px，统计行 359 被压到宫格上方。旧写法 rowsN=ceil(cells.length/colsN) 依赖 data-xwg-cols，真机上被污染成 1 时 rowsN 直接退化成 1。现改为①行数直接从格子真实相对位置数（同一行 top 相同，不同 top 值个数=真实行数），只依赖格子彼此关系、与 cols 属性无关；②cols≥2 时用 ceil(n/cols) 交叉校验取较大值；③兜底取 max(几何反推, 容器 clientHeight)，因为 grid 的 clientHeight 由格子决定、不受祖先 min-height 影响。1.7.25: 容器内部诊断 BOX。1.7.24: slack 必须能由 padding-bottom 解释。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -704,16 +704,59 @@
         colsN = tc.split(' ').filter(function (s) { return s && s !== 'none'; }).length || 1;
       }
       // 用"每个格子自身的高度"取最大值即可代表单行高度（同列格子等高）
-      var cellH = 0, maxRowBottomRel = 0;
+      var cellH = 0;
       for (var ci1 = 0; ci1 < cells.length; ci1++) {
         var r1 = cells[ci1].getBoundingClientRect();
         if (r1.height > cellH) cellH = r1.height;
       }
-      var rowsN = Math.ceil(cells.length / colsN);
+      // ★★★ v1.7.26 关键修正（真机详情页 gap=-175 的真正根因）：
+      //   旧写法 rowsN = ceil(cells.length / colsN) 依赖 data-xwg-cols。
+      //   真机实测：grid 实际 h=381（= 2 行 × 192），但 need 被算成 192（= 1 行），
+      //   说明 colsN 被读成了格子总数 → rowsN=1 → contentH 少算一整行 192px
+      //   → 三层各自收缩 188px，合计上提 564px → 统计行 359 被提到宫格上方。
+      //   修法：行数**直接从格子的真实相对位置数**。格子在 grid 里总是从顶部逐行排列，
+      //   同一行的 top 相同 → 「不同 top 值的个数」就是真实行数。
+      //   这个量只关心格子彼此的相对关系，与容器高度、cols 属性都无关 → 幂等、不会被撑高污染。
+      var rowsN = 1;
+      if (cells.length) {
+        var topsSeen = [];
+        for (var ci2 = 0; ci2 < cells.length; ci2++) {
+          var t2 = Math.round(cells[ci2].getBoundingClientRect().top);
+          var dup = false;
+          for (var ti2 = 0; ti2 < topsSeen.length; ti2++) {
+            if (Math.abs(topsSeen[ti2] - t2) <= 2) { dup = true; break; }
+          }
+          if (!dup) topsSeen.push(t2);
+        }
+        if (topsSeen.length) rowsN = topsSeen.length;
+      }
+      // 交叉校验：仅当 colsN 可信（≥2，脚本本来就是多列宫格）时才参考 ceil(n/cols)。
+      //   colsN 若被误读成 1，ceil(n/1)=n 会把行数放大到格子个数，反而多算 → 必须排除这种情形。
+      //   两边都有值时取较大者（宁高不低：算低了会压塌真实内容，这才是真机上看到的 gap<0）。
+      if (cells.length && colsN >= 2) {
+        var rowsByCount = Math.ceil(cells.length / colsN);
+        if (rowsByCount > rowsN && rowsByCount <= cells.length) rowsN = rowsByCount;
+      }
       contentH = rowsN * cellH + Math.max(0, rowsN - 1) * gapY;
+      // ★ v1.7.26 兜底：取「几何反推值」与「容器自身可见高度」的较大者。
+      //   理由：container 是 grid，它的 clientHeight 完全由格子决定，**不受祖先层 min-height 影响**
+      //   （历史所有正反馈都发生在祖先层，不是这里），所以 clientHeight 是可信的内容高度下限。
+      //   真机 gap=-175 的 bug 里 grid 实测 381、而反推只有 192 —— 取 max 直接避免少算。
+      //   这条兜底对上一种"格子标记不全/cols 读错"的成因同样有效。
+      var cBoxH = container.clientHeight || 0;
+      if (cBoxH > contentH) contentH = cBoxH;
       // 加上宫格容器自身的上下内边距/边框
-      contentH += (parseFloat(ccs0.paddingTop) || 0) + (parseFloat(ccs0.paddingBottom) || 0) +
-                  (parseFloat(ccs0.borderTopWidth) || 0) + (parseFloat(ccs0.borderBottomWidth) || 0);
+      var boxPadTB = (parseFloat(ccs0.paddingTop) || 0) + (parseFloat(ccs0.paddingBottom) || 0);
+      var boxBorTB = (parseFloat(ccs0.borderTopWidth) || 0) + (parseFloat(ccs0.borderBottomWidth) || 0);
+      contentH += boxPadTB + boxBorTB;
+      // ★ v1.7.26 兜底：取「几何反推值」与「容器自身可见高度」的较大者。
+      //   理由：container 是 grid，它的 clientHeight 完全由格子决定，**不受祖先层 min-height 影响**
+      //   （历史所有正反馈都发生在祖先层，不是这里），所以它可信，可作为内容高度下限。
+      //   真机 gap=-175 的 bug 里 grid 实测 381、反推只有 192 —— 取 max 直接避免少算一整行。
+      //   对"格子标记不全 / cols 读错"这两种成因同样有效。
+      //   注意 clientHeight 含 padding，这里先换算成 border-box 总高再比，避免 padding 被算两遍。
+      var cBoxH = (container.clientHeight || 0) + boxBorTB;
+      if (cBoxH > contentH) contentH = cBoxH;
     }
     // 兜底：拿不到格子时退回容器高度（首个渲染帧）
     if (!contentH) contentH = gr.height;
