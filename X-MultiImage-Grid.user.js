@@ -697,6 +697,48 @@
       if (frames.indexOf(el) === -1) frames.push(el);
     }
     if (changed) paintFrames();
+    // ★ v1.7.14 实测校验：样式表有可能被 X 的内联 !important 压过（内联 !important 优先级最高）。
+    //   所以不看"我写了什么"，而是量"框现在实际多高"，偏了就补内联 !important 硬压。
+    //   只在偏差明显时动手，避免每轮都写样式引发自激。
+    frames.forEach(function (f) {
+      var cfg2 = frameCss[f.__xwgFid];
+      if (!cfg2 || !cfg2.h) return;
+      var actual = Math.round(f.getBoundingClientRect().height);
+      var want = cfg2.h;
+      var tol = 6;
+      if (cfg2.mode === 'grow') {
+        if (actual < want - tol) forceFrameStyle(f, want, 'grow');
+        else if (f.__xwgForced) clearForcedFrame(f);
+      } else {
+        if (Math.abs(actual - want) > tol) forceFrameStyle(f, want, 'shrink');
+        else if (f.__xwgForced) clearForcedFrame(f);
+      }
+    });
+  }
+  // 内联 !important 兜底：样式表压不过 X 的内联 !important 时，用同样的最高优先级写回去。
+  // 这是最后一道防线；X 若再次覆盖，下一轮 run 会再纠一次（节流后不会抖）。
+  function forceFrameStyle(el, h, mode) {
+    var st = {
+      'padding-top': '0px', 'padding-bottom': '0px', 'max-height': 'none',
+      'aspect-ratio': 'auto', 'box-sizing': 'border-box'
+    };
+    if (mode === 'grow') {
+      st['min-height'] = h + 'px';
+      st['height'] = 'auto';
+      st['overflow'] = 'visible';
+    } else {
+      st['min-height'] = '0px';
+      st['height'] = h + 'px';
+      st['overflow'] = 'hidden';
+    }
+    Object.keys(st).forEach(function (k) { el.style.setProperty(k, st[k], 'important'); });
+    el.__xwgForced = true;
+  }
+  function clearForcedFrame(el) {
+    if (!el || !el.style) return;
+    ['min-height', 'height', 'max-height', 'overflow', 'padding-top', 'padding-bottom', 'aspect-ratio', 'box-sizing']
+      .forEach(function (p) { el.style.removeProperty(p); });
+    el.__xwgForced = false;
   }
   function releaseFrames(container) {
     var frames = (container && container.__xwgFrames) || [];
