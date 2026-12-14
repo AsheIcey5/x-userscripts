@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.16
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.16：新增空白带扫描诊断（?xwgdiag 会报出推文里每一段没有任何内容的纵向区间及其上下元素）。v1.7.15：用负 margin+clip-path 根治媒体框残留空白。
+// @version      1.7.17
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.17：断开"容器被自身 min-height 撑高"的正反馈（改用格子实测内容底边判高度），并新增 REAL 诊断直读格子真实底边与空白。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.16: 诊断增强——?xwgdiag 增加"空白带扫描"，把推文内所有实际可见内容（含 clip-path/overflow 裁剪后的真实可见范围）合并后，报出每一段 >=20px 的无内容区间及它的上下边界元素，用于精确定位残留空白。1.7.15: 负 margin+clip-path 根治媒体框残留空白（border-box 下 height/max-height 压不过 padding）。1.7.14: 清 padding+样式表钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。1.7.8: 详情页 3 行溢出。1.7.7: 列数自适应。
+// @changelog    1.7.17: 断开自我维持的正反馈——growMediaFrames / compensateHeight 原先用"宫格容器底边"算所需高度，而容器高度本身会被上一轮写入的 min-height 撑高，于是高度被自己锁住、空白收不回来。现改用"格子的实测内容底边"，不受容器虚高影响。同时新增 REAL 诊断：直接报格子数量/列数/格子宽高/格子底边/容器内虚高/真实空白。1.7.16: 空白带扫描诊断。1.7.15: 负 margin+clip-path。1.7.14: 清 padding+钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 探针。1.7.11: 补偿双向。1.7.10: 修复整页被拉全屏。1.7.8: 详情页溢出。1.7.7: 列数自适应。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -683,6 +683,26 @@
     if (!root) return;
     var gr = container.getBoundingClientRect();
     if (!gr.height) return;
+    // ★★★ v1.7.17 关键修正（这是"中间还有空白"的真正成因）：
+    //   之前 need 用的是 container 自己的 gr.bottom —— 但 container 的高度本身会被
+    //   祖先的 min-height（我们上一轮写的）间接撑高，于是形成**自我维持的反馈环**：
+    //   框被撑到 383 → 宫格被撑到 383 → need 又算出 383 → 框永远 383。
+    //   真机证据：grid=153-534 高 381，但 3 张 3 列的实际内容底边只在 ~352，
+    //   多出的 ~29px 就在图片下方、统计行上方，正是用户看到的空白。
+    //   修法：改成用**格子本身的实测底边**（真实内容边界），完全不受容器高度影响。
+    var cells = container.querySelectorAll('[data-xwg-cell="1"]');
+    var contentBottom = gr.bottom;
+    if (cells.length) {
+      contentBottom = 0;
+      for (var ci0 = 0; ci0 < cells.length; ci0++) {
+        var cellR = cells[ci0].getBoundingClientRect();
+        if (cellR.bottom > contentBottom) contentBottom = cellR.bottom;
+      }
+      // 格子外面的宫格内边距/边框也要算进去
+      var ccs = window.getComputedStyle(container);
+      contentBottom += (parseFloat(ccs.paddingBottom) || 0) + (parseFloat(ccs.borderBottomWidth) || 0);
+    }
+    if (!contentBottom) return;
     var frames = container.__xwgFrames || (container.__xwgFrames = []);
     var el = container.parentElement;
     var changed = false;
@@ -690,8 +710,8 @@
       var cs = window.getComputedStyle(el);
       if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流
       var er = el.getBoundingClientRect();
-      var need = Math.ceil(gr.bottom - er.top) + 1;
-      // v1.7.14：need 只算"宫格底 − 祖先顶"，与祖先当前高度无关 → 幂等，长/缩都能重算
+      // 用格子真实内容底边，而不是被撑高过的容器底边
+      var need = Math.ceil(contentBottom - er.top) + 1;
       if (need <= 0) continue;
       // 当前真实高度要扣掉 padding（X 用 padding 撑高，er.height 已含 padding）
       var curH = Math.round(er.height);
@@ -817,12 +837,24 @@
     if (!root || !container) return;
     var cr = container.getBoundingClientRect();
     if (!cr.height) return; // 宫格还没渲染
+    // ★ v1.7.17：与 growMediaFrames 同一原则——必须用**格子的真实内容底边**，
+    //   不能用容器自身的 cr.bottom。容器高度会被我们写的 min-height 反过来撑高，
+    //   用 cr.bottom 会造成"自己撑高自己"的正反馈，空白永远收不回来。
+    var compBottom = cr.bottom;
+    var compCells = container.querySelectorAll('[data-xwg-cell="1"]');
+    if (compCells.length) {
+      compBottom = 0;
+      for (var cbi = 0; cbi < compCells.length; cbi++) {
+        var cbr = compCells[cbi].getBoundingClientRect();
+        if (cbr.bottom > compBottom) compBottom = cbr.bottom;
+      }
+    }
     // v1.7.12 诊断：记录补偿被调用的次数/参数，排查"闪一下又回到空白"
     try { window.__xwgCompCalls = (window.__xwgCompCalls || 0) + 1; } catch (e) {}
     var rr = root.getBoundingClientRect();
     // v1.6.9：把被下移后的操作栏底部也算进来；详情页有下移操作栏时额外多留底部空白，
     // 让"发布你的回复"输入框不至于紧贴操作栏（用户反馈"太紧"）。主页无下移操作栏，走原 4px。
-    var maxBottom = cr.bottom;
+    var maxBottom = compBottom;
     var hasBar = false;
     $$('[data-xwg-actionbar="1"]', root).forEach(function (bar) {
       hasBar = true;
@@ -1618,6 +1650,27 @@
         ' minH=' + (root.style.minHeight || '-') +
         ' | frames=' + ((container.__xwgFrames || []).length) +
         ' | compCalls=' + (window.__xwgCompCalls || 0);
+      // ★ v1.7.17 诊断核心：量"格子真实内容底边 → 统计行顶"= 用户真正看到的空白。
+      //   旧探针量的是"容器底 → 统计行顶"，容器底部可能被 min-height 虚高，
+      //   导致空白明明在容器内部却报成 0。这是之前一直对不上的原因。
+      try {
+        var dCells = container.querySelectorAll('[data-xwg-cell="1"]');
+        var dCb = 0, dCw = 0, dCh = 0;
+        for (var di = 0; di < dCells.length; di++) {
+          var dR = dCells[di].getBoundingClientRect();
+          if (dR.bottom > dCb) dCb = dR.bottom;
+          if (dR.width > dCw) dCw = dR.width;
+          if (dR.height > dCh) dCh = dR.height;
+        }
+        var dCols = container.getAttribute('data-xwg-cols') || '?';
+        window.__xwgReal = 'n' + dCells.length + ' cols' + dCols +
+          ' cellW' + Math.round(dCw) + ' cellH' + Math.round(dCh) +
+          ' cellBottom' + Math.round(dCb) +
+          ' containerBottom' + Math.round(gr.bottom) +
+          ' innerDead' + Math.round(gr.bottom - dCb) +
+          ' REALGAP' + Math.round(stTop - dCb);
+        head += ' || ' + window.__xwgReal;
+      } catch (eR) { window.__xwgReal = 'err ' + (eR.message || ''); }
       var txt = head + '\n' + lines.join('\n');
       // ★★★ v1.7.16 空白带扫描（这是定位"中间还有空白"最直接的手段）：
       //   做法：在推文章节内，把所有"有实际可见内容"的元素的可视纵向区间收集起来
@@ -1700,6 +1753,7 @@
         ' qbTop=' + qbTop + ' art=' + Math.round(rr.top) + '-' + Math.round(rr.bottom) +
         ' minH=' + (root.style.minHeight || '-') + ' walk=' + lines.join(' > ') +
         ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-') +
+        ' || REAL ' + (window.__xwgReal || '-') +
         ' || BLANK ' + (window.__xwgBlanks || '-');
     } catch (e) { gapProbeOut('PROBE err ' + (e.message || e)); return '|GAPerr ' + (e.message || ''); }
   }
