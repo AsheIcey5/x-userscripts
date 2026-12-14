@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.11
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.11：收掉详情页宫格下方残留的空白——高度补偿改为可增可减（图加载前后宫格变矮时不再把旧高度顶着），媒体框收窄时扣掉内边距再判断，避免因 20px 内边距被误判成"更宽的容器"而跳过收窄。v1.7.10：修复「整页被拉到全屏、左右功能栏消失」——宫格容器没有确定宽度基准，1fr 退化成图片固有宽度；并修掉空数组取值抛错（会中断后续推文的宫格化）。v1.7.9：首页宫格与操作栏之间的大块空白。v1.7.7：列数自适应（4→2×2、5~9→3 列）。v1.7.8：详情页图片压住时间/浏览量、操作栏。
+// @version      1.7.12
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.12：详情页宫格下方残留空白排查——加 ?xwgdiag 坐标诊断（宫格底→统计行间距、容器链各层高度）。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.11: 详情页宫格下方残留空白 → 高度补偿双向（可缩）+ 媒体框收窄扣内边距后判断。1.7.10: 整页被拉全屏/左右栏消失 → 宫格宽度钉死父级实测宽；修 findActionBars 空数组 TypeError；加页面横向溢出自愈。1.7.9: 首页宫格下方空白 → 宫格容器清 min-height + 纯媒体框双向贴合。1.7.8: 详情页图片盖住时间/浏览量/操作栏 → 媒体框按宫格高度撑高；取消末行孤图居中。1.7.7: 列数自适应放大——4张→2×2、5~9张→3列、10张以上→4列。1.7.6: 修复操作栏与浏览量之间的大空白。1.7.1: 不再跳过官方网格。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.12: 详情页宫格下方空白诊断（?xwgdiag 输出 GAP/WALK 坐标）。1.7.11: 高度补偿双向 + 收窄扣内边距。1.7.10: 修复整页被拉全屏/侧栏消失。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -641,6 +641,8 @@
     if (!root || !container) return;
     var cr = container.getBoundingClientRect();
     if (!cr.height) return; // 宫格还没渲染
+    // v1.7.12 诊断：记录补偿被调用的次数/参数，排查"闪一下又回到空白"
+    try { window.__xwgCompCalls = (window.__xwgCompCalls || 0) + 1; } catch (e) {}
     var rr = root.getBoundingClientRect();
     // v1.6.9：把被下移后的操作栏底部也算进来；详情页有下移操作栏时额外多留底部空白，
     // 让"发布你的回复"输入框不至于紧贴操作栏（用户反馈"太紧"）。主页无下移操作栏，走原 4px。
@@ -670,6 +672,7 @@
         root.__xwgMinH = needBar;
         if (needBar > 0) root.style.minHeight = needBar + 'px';
         else root.style.removeProperty('min-height');
+        try { window.__xwgCompLog = (window.__xwgCompLog || '') + '[' + Math.round(needBar) + '@' + Math.round(cr.bottom) + ']'; } catch (e) {}
       }
     } else {
       // 主页/时间线无下移操作栏：维持原逻辑，避免改动已正常的版面
@@ -960,6 +963,36 @@
         ' nItem=' + items.length + ' shift=' + Math.round(groupShift) +
         ' qb=' + rect2(qb) + ' qbInArt=' + (qb && root.contains(qb) ? 1 : 0) +
         ' chain=' + chain.join('>');
+      // v1.7.12 诊断：空白在哪里。输出宫格底 → 统计行/操作栏/回复框 的间距，以及容器到推文根之间
+      //   每一层的高度与内联样式（看是谁在撑空间：min-height / height / padding）。
+      try {
+        var gr2 = container.getBoundingClientRect();
+        var st = root.querySelector('a[href$="/analytics"]');
+        var stTop = st ? Math.round(st.getBoundingClientRect().top) : -1;
+        var barTops = items.map(function (it) {
+          var r2 = it.el.getBoundingClientRect();
+          return Math.round(r2.top) + '-' + Math.round(r2.bottom);
+        }).join(',');
+        var fr2 = (container.__xwgFrames || []).map(function (f) {
+          var r3 = f.getBoundingClientRect();
+          return Math.round(r3.top) + '-' + Math.round(r3.bottom) +
+            (f.__xwgFrameShrunk ? 'S' : '') + (f.__xwgFrameH || '');
+        }).join(',');
+        var walk = [], e2 = container.parentElement;
+        for (var w = 0; e2 && e2 !== root && w < 6; w++, e2 = e2.parentElement) {
+          var c2 = window.getComputedStyle(e2);
+          var r4 = e2.getBoundingClientRect();
+          walk.push(Math.round(r4.top) + '-' + Math.round(r4.bottom) +
+            '[' + c2.position + ',' + (c2.display || '') + ',mh=' + (c2.minHeight || 'auto') +
+            ',h=' + (c2.height || 'auto') + ',pt=' + (c2.paddingTop || '0') + ',pb=' + (c2.paddingBottom || '0') + ']');
+        }
+        window.__xwgLayoutDiag += ' || GAP gridBottom=' + Math.round(gr2.bottom) +
+          ' statTop=' + stTop + ' gap=' + Math.round(stTop - gr2.bottom) +
+          ' bar=' + barTops + ' frames=' + (fr2 || '-') + ' walk=' + walk.join(' > ') +
+          ' minHframes=' + ((container.__xwgFrames || []).length) +
+          ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-') +
+          ' hostStyle=' + (container.getAttribute('style') || '-').slice(0, 120);
+      } catch (e3) { window.__xwgLayoutDiag += '|GAPerr ' + (e3.message || ''); }
     } catch (e) { window.__xwgLayoutDiag = '|L ERR ' + (e.message || ''); }
   }
   function unfixActionBars(root) {
@@ -1365,6 +1398,12 @@
     if (cfg.mediaGrid) gridifyInlineMedia();
     else restoreAllMediaCells();
     healOverflow();
+    // v1.7.12 真机诊断：?xwgdiag 时把最近一次的布局数据写进标题（详情页空白排查用）
+    try {
+      if (location.search.indexOf('xwgdiag') >= 0 && window.__xwgLayoutDiag) {
+        document.title = ('XWG-DIAG ' + window.__xwgLayoutDiag).slice(0, 900);
+      }
+    } catch (e) {}
     debugPanel();
   }
 
