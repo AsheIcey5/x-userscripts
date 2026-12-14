@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.24
+// @version      1.7.25
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.24: 修复详情页 gap=-175（统计行被提到宫格上方）。根因是 shrink 缺少前提校验：真机详情页前三层 h=380.9/pb=0，宫格内容只有 192，多出的 188px 是**真实内容**而非 padding 假空间，旧逻辑照样收窄 → 三层各 -188px 合计上提 564px。现要求 slack(curH-need) 必须能被 padding-bottom 解释，兜不住即判为真实内容、绝不压。新增 C 组测试（pb=0 且含真实文字），12/12 PASS：gapsA=2,1,1 gapsB=2 gapsC=39，七轮零增长。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。
+// @changelog    1.7.25: 新增容器内部诊断 BOX —— 真机详情页 gap=-175/-367 时 grid 高 381 而格子只到 192，说明空白在**容器内部**（或统计行被裹进宫格），此前所有诊断都只量到容器边界，看不见这一层。BOX 直接输出 clientHeight/scrollHeight/css height/列数/格子数/格子实际顶底/innerDead(容器底−格子底)/article 直接子节点几何并标出哪个含宫格<G>。1.7.24: 修复详情页 gap=-175（slack 必须能由 padding-bottom 解释）。1.7.23: walk补SKIP/FRAME。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -1298,6 +1298,37 @@
           ' minHframes=' + ((container.__xwgFrames || []).length) +
           ' compCalls=' + (window.__xwgCompCalls || 0) + ' compLog=' + (window.__xwgCompLog || '-') +
           ' hostStyle=' + (container.getAttribute('style') || '-').slice(0, 120);
+        // ★ v1.7.25 容器内部诊断：真机 gap=-175/-367 时 grid 高 381 而格子只到 192，
+        //   空白在**容器内部**。这里直接量容器自身高度、内容高度、格子实测底边，
+        //   并列出 article 直接子节点各自的 top/bottom —— 一望即知统计行是不是被裹进了宫格。
+        try {
+          var csG = window.getComputedStyle(container);
+          var cCells = container.querySelectorAll('[data-xwg-cell="1"]');
+          var cBot = 0, cTop = 1e9, cN = cCells.length;
+          for (var kk = 0; kk < cCells.length; kk++) {
+            var rr5 = cCells[kk].getBoundingClientRect();
+            if (rr5.bottom > cBot) cBot = rr5.bottom;
+            if (rr5.top < cTop) cTop = rr5.top;
+          }
+          var kids = [], kNode = root.firstElementChild, kGuard = 0;
+          while (kNode && kGuard < 8) {
+            var kr = kNode.getBoundingClientRect();
+            if (kr.height > 1) {
+              kids.push(Math.round(kr.top) + '-' + Math.round(kr.bottom) +
+                (kNode.contains(container) ? '<G' : '') +
+                (kNode.getAttribute('data-testid') ? ':' + kNode.getAttribute('data-testid') : ''));
+            }
+            kNode = kNode.nextElementSibling; kGuard++;
+          }
+          window.__xwgLayoutDiag += ' || BOX ch=' + container.clientHeight +
+            ' sh=' + container.scrollHeight +
+            ' cssH=' + csG.height + ' mh=' + csG.minHeight +
+            ' rows=' + (container.getAttribute('data-xwg-cols') || '?') +
+            ' n=' + cN +
+            ' cellTop=' + Math.round(cTop) + ' cellBot=' + Math.round(cBot) +
+            ' innerDead=' + Math.round(gr2.bottom - cBot) +
+            ' artKids=' + (kids.join(',') || '-');
+        } catch (e4) { window.__xwgLayoutDiag += '|BOXerr ' + (e4.message || ''); }
       } catch (e3) { window.__xwgLayoutDiag += '|GAPerr ' + (e3.message || ''); }
     } catch (e) { window.__xwgLayoutDiag = '|L ERR ' + (e.message || ''); }
   }
