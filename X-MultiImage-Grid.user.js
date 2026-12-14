@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.21
+// @version      1.7.22
 // @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.21：同时适配主页（宽高比占位框）与详情页（pb=0）两种结构，修复 v1.7.20 在详情页把祖先层压塌的回归；高度补偿全部改为"只用尺寸、不用位置"的几何反推，彻底断开 min-height 正反馈。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.21: 修复 v1.7.20 在详情页造成的回归（gap=-367、祖先层被压成 h=0）。根因是 isAspectBox 的宽度判据过松——详情页那层 pb=0 却被允许收窄，把子元素压塌。现收紧为：padding-bottom 占自身高度 >50% 且 >=20px 才认定为宽高比占位框，宽度差超 40px 一律跳过；另给 dead 加上限（不超过框高本身），避免负 margin 漂移。新增双形态测试页 gen_dual_test.py（主页占位框形态 + 详情页 pb=0 形态），10/10 PASS：gapsA=2,1,1 gapsB=2，七轮采样零增长。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈（曾涨到 87805px）。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
+// @changelog    1.7.22: 诊断增强——每层记录并打印"为什么没被处理"(SKIP:abs/need/notMedia/aspectTxt/w宽/格宽)与 FRAME:grow|shrink 标记。真机主页仍报 gap=85 且第4层 pb=h=343 却是 mh=auto，说明该层在循环里被某条判据拦下，靠推演猜错多次，改为让探针直接说出拦在哪条。1.7.21: 修复详情页回归(gap=-367)。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.17: 断开容器自身正反馈。1.7.16: 空白带扫描诊断。1.7.15: 负margin+clip-path。1.7.12: ?xwgdiag探针。1.7.10: 修复整页全屏。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -722,12 +722,15 @@
     var el = container.parentElement;
     var changed = false;
     for (var i = 0; el && el !== root && i < 4; i++, el = el.parentElement) {
+      // v1.7.22 诊断：记录每一层"为什么没被处理"，直接由探针打印出来。
+      //   之前全靠推演（pb/h 比例够不够、宽度差多少），真机上猜错好几次。
+      el.__xwgSkip = '';
       var cs = window.getComputedStyle(el);
-      if (cs.position === 'absolute' || cs.position === 'fixed') continue; // 绝对定位层不参与文档流
+      if (cs.position === 'absolute' || cs.position === 'fixed') { el.__xwgSkip = 'abs'; continue; } // 绝对定位层不参与文档流
       // 用"容器顶 + 内容高"作为内容底边；容器顶也可能被推下去，但它与自身 min-height 无关
       // （min-height 只影响底，不影响顶），所以这个基准是幂等的。
       var need = Math.ceil(gr.top + contentH - el.getBoundingClientRect().top) + 1;
-      if (need <= 0) continue;
+      if (need <= 0) { el.__xwgSkip = 'need' + need; continue; }
       // 当前真实高度要扣掉 padding（X 用 padding 撑高，height 已含 padding）
       var curH = Math.round(el.getBoundingClientRect().height);
       var shrunk = need < curH - 4;
@@ -750,9 +753,12 @@
       if (isAspectBox) {
         var ownTxt = (el.textContent || '').replace(/\s+/g, '');
         var gridTxt = (container.textContent || '').replace(/\s+/g, '');
-        if (ownTxt !== gridTxt) isAspectBox = false;
+        if (ownTxt !== gridTxt) { isAspectBox = false; el.__xwgSkip = 'aspectTxt'; }
       }
-      if (shrunk && !isAspectBox && !frameIsMediaOnly(el, container)) continue; // 收窄只对媒体框类层生效
+      if (shrunk && !isAspectBox && !frameIsMediaOnly(el, container)) {
+        if (!el.__xwgSkip) el.__xwgSkip = 'notMedia';
+        continue; // 收窄只对媒体框类层生效
+      }
       // v1.7.10：收窄只对"宽度和宫格差不多"的框生效，避免压扁横向布局容器、挤掉侧栏
       if (shrunk) {
         var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
@@ -760,7 +766,10 @@
         //   但两者都必须通过宽度校验——之前给 isAspectBox 开了"宽度差大也放行"的口子，
         //   导致收窄到错误层、把内容压成 0 高（详情页 gap=-367 的回归）。已撤销该例外。
         var cmpW = isAspectBox ? el.getBoundingClientRect().width : (el.clientWidth - padX);
-        if (Math.abs(cmpW - gr.width) > 40) continue;
+        if (Math.abs(cmpW - gr.width) > 40) {
+          el.__xwgSkip = 'w' + Math.round(cmpW) + '/' + Math.round(gr.width);
+          continue;
+        }
       }
       if (!el.__xwgFid) el.__xwgFid = 'f' + (++frameSeq);
       el.setAttribute('data-xwg-fid', el.__xwgFid);
@@ -1740,6 +1749,8 @@ function healGiantMinHeight() {
           ' pt=' + cs.paddingTop + ' pb=' + cs.paddingBottom +
           ' ov=' + cs.overflow + ' flex=' + cs.flexGrow + '/' + cs.flexBasis +
           ' ar=' + (cs.aspectRatio || '-') +
+          (e.getAttribute('data-xwg-frame') ? ' FRAME:' + e.getAttribute('data-xwg-frame-mode') : '') +
+          (e.__xwgSkip ? ' SKIP:' + e.__xwgSkip : '') +
           (e.getAttribute('data-xwg-unclip') ? ' UNCLIP' : '') +
           (e.getAttribute('data-testid') ? ' @' + e.getAttribute('data-testid') : ''));
       }
