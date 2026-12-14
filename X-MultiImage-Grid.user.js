@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.14
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.14：真根因修复——X 用「百分比 padding-bottom」撑媒体框宽高比，只改 height 压不住，宫格下方始终留 ~124px 空白；现在连 padding 一起清零，并用样式表+属性锁高（重渲染也抹不掉）。
+// @version      1.7.15
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.15：换策略——不再跟 X 抢 height/padding（border-box 下物理上压不动，压了 7 版都无效），改用负 margin 回收多占的流空间，实测 gap 1px 且重渲染后稳定。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.14: 宫格下方空白反复回来 → 真根因是媒体框高度来自 padding-bottom(真机实测 505px) 而非 height；现在清零 padding-top/bottom + 用动态样式表按元素钉高，并把 v1.7.13 的 CSS 变量方案换掉（变量被 React 清掉后 var() 失效、声明整条作废，正是"闪一下回来"的机制）。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 坐标探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。
+// @changelog    1.7.15: 宫格下空白顽疾的最终解。实测确认：被标记那层 h=505.312px、pb=505.312px（高度 100% 来自 padding-bottom），且在 box-sizing:border-box 下 height 与 max-height 都**不能**小于 padding 之和 —— 所以此前 v1.7.8~v1.7.14 一路压 height/max-height/padding 全部物理无效，这是同一错误的重复。本版改为不压缩框，用负 margin-bottom 把多占的流空间收回（margin 是 X 不声明的属性，无层叠之争），并做实测闭环校验。1.7.14: 清 padding + 样式表钉高。1.7.13: 属性+样式表锁高。1.7.12: ?xwgdiag 探针。1.7.11: 高度补偿双向。1.7.10: 修复整页被拉全屏/侧栏消失。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -628,17 +628,36 @@
     Object.keys(frameCss).forEach(function (fid) {
       var f = frameCss[fid];
       if (!f || !f.h) return;
-      var sel = '[data-xwg-fid="' + fid + '"]';
-      // 两种模式共同的"拆掉 X 预留高度"部分：清 padding / max-height / aspect-ratio
+      // ★★★ v1.7.15 真根因（从 ?xwgdiag 实测数据反推，不是猜）：
+      //   实测被标记那层：h=505.312px、pb=505.312px、mh=382px。
+      //   → 它的高度 100% 来自 padding-bottom（X 用 % padding 撑宽高比），我们写的 min-height 生效了。
+      //   → 但 height:382 / max-height:382 都无法把它压到 382，原因只有一条：
+      //      **在 box-sizing:border-box 下，height 与 max-height 都不能小于 padding 之和**。
+      //      padding-bottom 已是 505，所以任何"压缩高度"的手段在物理上都无效。
+      //      这才是 v1.7.8~v1.7.14 一路失败的同一个错误：一直在压 height/max-height/padding，
+      //      而这三者要么物理无效、要么被 X 的 !important 抢走。
+      //   → 结论：**不要试图压缩这个框**。让它在原地保持 505，只把它多占的流空间收回：
+      //      用负 margin-bottom 把其后的内容（统计行/操作栏）上提 dead px。
+      //      margin 是 X 完全不声明、不与我们争的属性 → 没有层叠之争，稳定可预期。
+      //   → 且是闭环：dead = 实测框高 − 需要的行高，每轮重算，长/缩都对齐，不会累加。
+      var sel = 'html body [data-xwg-fid="' + fid + '"][data-xwg-fid]';
       var base = 'padding-top:0 !important;padding-bottom:0 !important;' +
-                 'max-height:none !important;aspect-ratio:auto !important;' +
-                 'box-sizing:border-box !important;';
+                 'aspect-ratio:auto !important;box-sizing:border-box !important;';
       if (f.mode === 'grow') {
-        // 框不够高：只把最小高度提到宫格底，高度仍由内容决定
-        css.push(sel + '{' + base + 'min-height:' + f.h + 'px !important;height:auto !important;overflow:visible !important;}');
+        // 框不够高：把最小高度提到宫格底，高度仍由内容决定
+        css.push(sel + '{' + base + 'max-height:none !important;margin-bottom:0 !important;' +
+                 'min-height:' + f.h + 'px !important;height:auto !important;overflow:visible !important;}');
       } else {
-        // 框太胖：把高度钉死成宫格高度，并裁掉溢出
-        css.push(sel + '{' + base + 'min-height:0 !important;height:' + f.h + 'px !important;overflow:hidden !important;}');
+        // 框太胖且压不下去：两件事一起做，缺一不可 ——
+        //   ① 负 margin-bottom：收回多占的【布局空间】（否则后续内容被推下去 → 用户说的"大段空白"）
+        //   ② clip-path：裁掉多出的【绘制区域】（否则框自己的背景色仍会铺满那块区域，
+        //      负 margin 只解决"位置"不解决"底色"，统计行背后会出现一整条灰带）
+        //   dead 由 growMediaFrames 实测得出（框高 − 需要的行高），此处只负责渲染。
+        var dead = f.dead > 0 ? Math.round(f.dead) : 0;
+        var clip = dead > 0 ? 'clip-path:inset(0 0 ' + dead + 'px 0) !important;' : '';
+        css.push(sel + '{' + base + 'min-height:0 !important;' +
+                 'margin-bottom:-' + dead + 'px !important;' + clip +
+                 'overflow:visible !important;}');
       }
     });
     var el = frameStyleEl();
@@ -687,58 +706,82 @@
       el.setAttribute('data-xwg-fid', el.__xwgFid);
       el.setAttribute('data-xwg-frame', '1');
       el.setAttribute('data-xwg-frame-mode', shrunk ? 'shrink' : 'grow');
+      // v1.7.15：shrink 模式下算 dead = 框实际高度 − 需要的高度。
+      //   不压缩框本身（border-box 下 height/max-height 都压不到 padding 之和以下），
+      //   改用负 margin-bottom 把多占的【流空间】收回。
+      //   注意：负 margin 不改变元素自身高度，所以 er.height 每轮读数稳定 → dead 天然幂等，不累加。
+      var curH2 = Math.round(er.height);
+      var dead = shrunk ? Math.max(0, curH2 - need) : 0;
       var prev = frameCss[el.__xwgFid];
-      if (!prev || prev.h !== need || prev.mode !== (shrunk ? 'shrink' : 'grow')) {
-        frameCss[el.__xwgFid] = { h: need, mode: shrunk ? 'shrink' : 'grow' };
+      if (!prev || prev.h !== need || prev.mode !== (shrunk ? 'shrink' : 'grow') ||
+          Math.abs((prev.dead || 0) - dead) > 2) {
+        frameCss[el.__xwgFid] = { h: need, dead: dead, mode: shrunk ? 'shrink' : 'grow' };
         el.__xwgFrameH = need;
         el.__xwgFrameShrunk = shrunk;
+        el.__xwgDeadWant = dead;
         changed = true;
       }
       if (frames.indexOf(el) === -1) frames.push(el);
     }
     if (changed) paintFrames();
-    // ★ v1.7.14 实测校验：样式表有可能被 X 的内联 !important 压过（内联 !important 优先级最高）。
-    //   所以不看"我写了什么"，而是量"框现在实际多高"，偏了就补内联 !important 硬压。
-    //   只在偏差明显时动手，避免每轮都写样式引发自激。
+    // ★ v1.7.15 实测闭环：不看"我写了什么"，而是量"框底相对宫格底还差多少"。
+    //   shrink 模式下框本身压不动（border-box 物理限制），所以只能靠负 margin 收。
+    //   这里量的是【流空间】是否已对齐：把期望的 dead 与实际负 margin 比对，
+    //   差得明显就用内联兜底（X 不声明 margin，一般样式表就够了，兜底只为防样式表被摘掉）。
     frames.forEach(function (f) {
       var cfg2 = frameCss[f.__xwgFid];
       if (!cfg2 || !cfg2.h) return;
-      var actual = Math.round(f.getBoundingClientRect().height);
-      var want = cfg2.h;
-      var tol = 6;
       if (cfg2.mode === 'grow') {
-        if (actual < want - tol) forceFrameStyle(f, want, 'grow');
+        var actual = Math.round(f.getBoundingClientRect().height);
+        if (actual < cfg2.h - 6) forceFrameStyle(f, cfg2.h, 'grow');
         else if (f.__xwgForced) clearForcedFrame(f);
-      } else {
-        if (Math.abs(actual - want) > tol) forceFrameStyle(f, want, 'shrink');
-        else if (f.__xwgForced) clearForcedFrame(f);
+        return;
+      }
+      // shrink：确认负 margin 真的生效了
+      var want = Math.round(cfg2.dead || 0);
+      var csNow = window.getComputedStyle(f);
+      var got = Math.abs(parseFloat(csNow.marginBottom) || 0);
+      if (Math.abs(got - want) > 4) {
+        f.style.setProperty('margin-bottom', '-' + want + 'px', 'important');
+        f.__xwgDeadApplied = want;
+        f.__xwgForced = true;
+      } else if (f.__xwgForced) {
+        // 样式表已生效，撤掉内联避免和 X 抢属性
+        f.style.removeProperty('margin-bottom');
+        f.__xwgDeadApplied = got;
+        f.__xwgForced = false;
       }
     });
   }
-  // 内联 !important 兜底：样式表压不过 X 的内联 !important 时，用同样的最高优先级写回去。
-  // 这是最后一道防线；X 若再次覆盖，下一轮 run 会再纠一次（节流后不会抖）。
+  // 内联兜底（仅在 grow 模式下用于"框不够高"的撑高）。
+  // v1.7.15：shrink 模式早已不再压缩框本身（border-box 下压不动），改用负 margin，
+  //   所以这里 shrink 分支只剩一个安全用途：清掉可能残留的旧压缩样式，防止历史版本遗留。
   function forceFrameStyle(el, h, mode) {
     var st = {
-      'padding-top': '0px', 'padding-bottom': '0px', 'max-height': 'none',
+      'padding-top': '0px', 'padding-bottom': '0px',
       'aspect-ratio': 'auto', 'box-sizing': 'border-box'
     };
     if (mode === 'grow') {
+      st['max-height'] = 'none';
       st['min-height'] = h + 'px';
       st['height'] = 'auto';
       st['overflow'] = 'visible';
     } else {
       st['min-height'] = '0px';
-      st['height'] = h + 'px';
-      st['overflow'] = 'hidden';
+      st['max-height'] = 'none';
+      st['height'] = 'auto';
+      st['overflow'] = 'visible';
     }
     Object.keys(st).forEach(function (k) { el.style.setProperty(k, st[k], 'important'); });
     el.__xwgForced = true;
   }
   function clearForcedFrame(el) {
     if (!el || !el.style) return;
-    ['min-height', 'height', 'max-height', 'overflow', 'padding-top', 'padding-bottom', 'aspect-ratio', 'box-sizing']
+    ['min-height', 'height', 'max-height', 'overflow', 'padding-top', 'padding-bottom',
+     'aspect-ratio', 'box-sizing', 'margin-bottom']
       .forEach(function (p) { el.style.removeProperty(p); });
     el.__xwgForced = false;
+    el.__xwgDeadApplied = 0;
   }
   function releaseFrames(container) {
     var frames = (container && container.__xwgFrames) || [];
