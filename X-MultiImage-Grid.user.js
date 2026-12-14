@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.3
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.3：修复详情页"发布你的回复"输入框与下移后的操作栏重叠——操作栏 transform 下移不占文档流，回复框仍贴原位置被压；改用真实 margin-top 推开整个回复框容器(占文档流，能带下一条推文一起走)，幂等且随操作栏位置自适应。v1.7.2：统计行随操作栏一起下移、按序堆叠不重叠。v1.7.1：修复"只显示6张"(不再跳过官方网格、铺开全部图)。v1.7.0: 补图递归深挖 React props/state。v1.6.9: 回复框间距 box-sizing 精确撑高。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @version      1.7.4
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.4：修复主页被撑出大块空白——v1.7.2/1.7.3 的"操作栏+统计行下移"逻辑本只该在详情页用，主页/时间线/个人主页/搜索页里它们本就在图片下方正常位置，误下移会把浏览量行推离操作栏并撑高推文；现在下移严格限制在详情页 URL(/status/)，其余页面保持 X 原生排版+宫格铺开。v1.7.3：详情页回复框用真实 margin-top 推开不再压操作栏。v1.7.2：统计行随操作栏下移。v1.7.1：修复"只显示6张"。v1.7.0: 补图递归深挖。v1.6.9: 回复框间距。v1.6.8: 操作栏 LCA 识别恢复点击。v1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.3: 详情页"发布你的回复"框与操作栏重叠——用真实 margin-top 推开回复框容器(占文档流、幂等、自适应)，不再压在一起。1.7.2: 统计行随操作栏下移不重叠。1.7.1: 不再跳过官方网格、铺开全部图。1.7.0: 补图递归深挖。1.6.9: 回复框间距。1.6.8: 操作栏 LCA 识别。1.6.6: 盖住下一条。1.6.3: 修复点击误触发下载。1.6: 纯 CSS 宫格免疫重渲染。
+// @changelog    1.7.4: 修复主页大块空白——操作栏/统计行下移严格限制在详情页(/status/)，主页/时间线/个人主页保持原生排版+宫格。1.7.3: 详情页回复框真实 margin-top 推开。1.7.2: 统计行随操作栏下移。1.7.1: 不再跳过官方网格。1.7.0: 补图递归深挖。1.6.9: 回复框间距。1.6.8: 操作栏 LCA 识别。1.6.3: 修复点击误触发下载。1.6: 纯 CSS 宫格免疫重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -688,6 +688,12 @@
   function fixActionBars(container) {
     var root = tweetRootOf(container);
     if (!root) return;
+    // ★ v1.7.4 关键修复：操作栏/统计行下移只适用于帖子详情页（URL 含 /status/）。
+    //   详情页 X 把操作栏和"浏览量"行挤进宫格右侧空位，需要下移到图片下方；
+    //   但主页/时间线/个人主页/搜索页里它们本就在图片下方正常位置，强行下移会把
+    //   浏览量行推离操作栏、并让 compensateHeight 撑出一大块空白（用户反馈"主页变成这样"）。
+    //   这些页面一律跳过下移，保持 X 原生排版 + 宫格铺开。
+    if (!/\/status\/\d+/.test(location.pathname)) return;
     var cr = container.getBoundingClientRect();
     if (!cr.height) return;
     // v1.7.2：操作栏 + 统计行(时间/浏览量)一起处理。两者在详情页都被 X 排进宫格右侧空位，
