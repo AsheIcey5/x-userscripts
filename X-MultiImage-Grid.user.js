@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.6.9
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.6.9：修复详情页"发布你的回复"输入框紧贴操作栏——操作栏 transform 下移会污染 article 的测量底边，使旧补偿判据恒为 0 从不生效；改用操作栏绝对视觉底边作基准并按 box-sizing 精确撑高 article，回复框与操作栏之间留出舒适间距（主页无下移操作栏，版面完全不变）。v1.6.8：修复操作栏在真机失效——真机每个互动按钮各包一层 wrapper，改用最近公共祖先(LCA)识别，恢复点赞/转发点击。v1.6.6：个人主页多图盖住下一条——unclip 加回 position:relative + ResizeObserver 撑高推文根。v1.6.5：markAncestors 只把布局框架 testid 当硬边界。v1.6.4：紧急修复主页侧栏消失。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
+// @version      1.7.0
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。覆盖时间线/帖子详情页/搜索页的推文内嵌多图，以及点开大图的查看器与 /media 媒体页。v1.7.0：修复"只显示 6 张"——X 现在 DOM 只渲染前 6 张、第 7+ 折叠进"+"，且完整媒体数据可能移到 React memoizedState(hooks) 或 tweet_results(复数) 等新路径；补图从"只查固定字段"改为有界递归深挖 props/state，把折叠的图补齐。v1.6.9：修复详情页"发布你的回复"紧贴操作栏——按 box-sizing 精确撑高 article 留舒适间距。v1.6.8：操作栏在真机用最近公共祖先(LCA)识别，恢复点赞/转发点击。v1.6.6：个人主页多图盖住下一条——ResizeObserver 撑高推文根。v1.6.3：点图片空白处走原生放大。v1.6：纯 CSS 宫格，React 重渲染不破坏。
 // @updateURL     https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL   https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.6.9: 修复详情页"发布你的回复"框紧贴操作栏——改用操作栏绝对视觉底边+box-sizing 精确撑高 article，留出舒适间距(主页版面不变)。1.6.8: 操作栏识别改用最近公共祖先 LCA(真机按钮各自 wrapper)，恢复点赞/转发点击。1.6.7: 操作栏防挤入宫格。1.6.6: 个人主页盖住下一条——unclip 加回 relative + ResizeObserver 撑高推文根。1.6.5: markAncestors 只对布局框架 testid 停。1.6.4: 修复侧栏消失。1.6.3: 修复点击图片误触发下载按钮。1.6.2: 等高正方形格。1.6: 纯 CSS 宫格免疫 React 重渲染。
+// @changelog    1.7.0: 修复只显示6张——X 把第7+图折叠进+且媒体数据改放 hooks/新字段，补图改用有界递归深挖 props/state 补齐折叠图（含临时诊断标题，下版去掉）。1.6.9: 详情页回复框贴图——box-sizing 精确撑高 article 留间距。1.6.8: 操作栏 LCA 识别恢复点赞/转发。1.6.7: 操作栏防挤入宫格。1.6.6: 个人主页盖住下一条。1.6.3: 修复点击图片误触发下载。1.6: 纯 CSS 宫格免疫 React 重渲染。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -114,27 +114,58 @@
     return [];
   }
 
-  // 从 React fiber 里挖出这条推文的完整媒体列表（无视 DOM 懒渲染）。
-  // X 把数据放在多处，逐一尝试：mediaItems / extended_entities.media / legacy.media。
+  // 有界递归：在对象树里找"媒体数组"（extended_entities.media / mediaItems / 直接含 media_url_https 的数组）。
+  // 跳过 fiber 自引用字段(return/alternate/stateNode)，用 budget 限制遍历量防止卡顿。
+  function findMediaArray(obj, depth, budget) {
+    if (!obj || typeof obj !== 'object' || depth > 7 || budget.n <= 0) return null;
+    budget.n--;
+    if (obj.extended_entities && Array.isArray(obj.extended_entities.media) && obj.extended_entities.media.length) return obj.extended_entities.media;
+    if (Array.isArray(obj.mediaItems) && obj.mediaItems.length && obj.mediaItems.some(function (m) { return m && (m.media_url_https || m.media_key); })) return obj.mediaItems;
+    if (Array.isArray(obj.media) && obj.media.length && obj.media.some(function (m) { return m && (m.media_url_https || m.media_key); })) return obj.media;
+    var keys = Object.keys(obj);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (k === 'return' || k === 'alternate' || k === 'stateNode' || k === '_owner' || k === 'owner') continue;
+      var v = obj[k];
+      if (v && typeof v === 'object') {
+        var r = findMediaArray(v, depth + 1, budget);
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+
+  // 从 React fiber 里挖出这条推文的完整媒体列表（无视 DOM 懒渲染/折叠成"+"）。
+  // v1.7.0：X 现在 DOM 只渲染前 6 张、第 7+ 折叠进"+"，且数据可能移到 memoizedState(hooks)
+  // 或 tweet_results(复数) 等新路径；旧的"只查 memoizedProps 固定字段"挖不到 → 只显示 6 张。
+  // 改为：常规字段优先（快），再对每层 props / memoizedState 做有界递归兜底。
   // 每项统一成 { url, type }。url 优先原图，回退到 media_url_https。
   function fullMediaList(node, maxDepth) {
     var f = getReactFiber(node);
-    var raw = null;
+    var budget = { n: 30000 };
+    var raw = null, from = 'none';
     for (var i = 0; f && i < (maxDepth || 80); i++, f = f.return) {
       var props = f.memoizedProps;
-      if (!props) continue;
       var cand = null;
-      if (Array.isArray(props.mediaItems) && props.mediaItems.length) cand = props.mediaItems;
-      if (!cand) {
-        var t = props.tweet || (props.tweet_result && props.tweet_result.result) || props.data || props.tweetResult;
-        if (t) {
-          var ee = t.extended_entities || (t.legacy && t.legacy.extended_entities);
-          if (ee && Array.isArray(ee.media) && ee.media.length) cand = ee.media;
-          if (!cand && t.legacy && Array.isArray(t.legacy.media) && t.legacy.media.length) cand = t.legacy.media;
+      if (props) {
+        if (Array.isArray(props.mediaItems) && props.mediaItems.length) { cand = props.mediaItems; from = 'props.mediaItems'; }
+        if (!cand) {
+          var t = props.tweet || (props.tweet_result && props.tweet_result.result) ||
+                  (props.tweet_results && props.tweet_results.result) ||
+                  (props.tweetResult && props.tweetResult.result) || props.data;
+          if (t) {
+            var ee = t.extended_entities || (t.legacy && t.legacy.extended_entities);
+            if (ee && Array.isArray(ee.media) && ee.media.length) { cand = ee.media; from = 'tweet.extended_entities'; }
+            if (!cand && t.legacy && Array.isArray(t.legacy.media) && t.legacy.media.length) { cand = t.legacy.media; from = 'tweet.legacy.media'; }
+          }
         }
       }
+      // 兜底：递归挖 props / hooks state
+      if (!cand && props) { cand = findMediaArray(props, 0, budget); if (cand) from = 'props.deep'; }
+      if (!cand && f.memoizedState) { cand = findMediaArray(f.memoizedState, 0, budget); if (cand) from = 'state.deep'; }
       if (cand && cand.length) { raw = cand; break; }
     }
+    window.__xwgDiag = raw ? ('found=' + raw.length + ' via=' + from) : 'found=0';
     if (!raw) return [];
     return raw.map(function (m) {
       if (!m) return null;
@@ -944,6 +975,13 @@
 
     dbgInfo = { groups: groupCount, applied: applied, detail: detail };
     debugPanel();
+    // v1.7.0 临时诊断：仅当 URL 带 ?xwgdiag 时把每组检测写进标题，便于真机无控制台时读取（DOM N/数据 N/补 N）
+    try {
+      if (location.search.indexOf('xwgdiag') >= 0) {
+        var dtitle = 'XWG-DIAG ' + detail.join(' | ') + ' || fiber=' + (window.__xwgDiag || '');
+        document.title = dtitle.slice(0, 240);
+      }
+    } catch (e) {}
   }
 
   function restoreAllMediaCells() {
