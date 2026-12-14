@@ -1431,7 +1431,7 @@
     try {
       if (location.search.indexOf('xwgdiag') >= 0) {
         var gs = $$('[data-xwg-grid="1"]');
-        var gd = gs.length ? gapProbe(gs[0]) : '';
+        var gd = gs.length ? gapProbe(gs[0]) : '|GAP-nogrid n=' + gs.length;
         document.title = ('XWG-DIAG ' + (window.__xwgLayoutDiag || '') + gd).slice(0, 900);
       }
     } catch (e) {}
