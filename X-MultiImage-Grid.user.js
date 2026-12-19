@@ -2,8 +2,8 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.31
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.31：关键布局属性改内联 !important（压过 X 运行时强样式，修 5 图等不生效/原生纵叠巨图与空白），并支持 React 重写 style 后自动恢复。
+// @version      1.7.32
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.32：格子复位 grid-column/grid-row/grid-area（修 X 5 图等格子跨列导致每格独占一行、宽/高 567 的巨型图与空白）。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @changelog    1.7.31: 修复 5 图等推文宫格完全不生效（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
@@ -93,7 +93,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.31';
+  var SCRIPT_VER = '1.7.32';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -365,6 +365,16 @@
       '  margin:0 !important;',
       '  padding:0 !important;',
       '  box-sizing:border-box !important;',
+      '  /* ★★★ v1.7.32 真机实测：5 图推文虽然列数已变 3 列（gtc=186.9×3），但格子仍是 567×567（整宽），',
+      '     且行高呈 566.8 / 566.8 / 376.9×3 —— 前两格 span 3 列、后三格 span 2 列，每格独占一行。',
+      '     这是 X 自己的格子级网格定位（grid-column/grid-row/grid-area 等，来自原子样式）。',
+      '     不重置它们，格子就永远跨列铺满整行，3 列轨道形同虚设，5 张图照旧纵叠成 2852px。',
+      '     同样用内联 !important 把格子复位成「自动占 1 格」。 */',
+      '  grid-column:auto !important;',
+      '  grid-row:auto !important;',
+      '  grid-area:auto !important;',
+      '  align-self:stretch !important;',
+      '  justify-self:stretch !important;',
       '}',
       '/* 容器里非卡片的直接子节点（X 的轮播控件/计数器）不占格子；其他脚本注入的按钮都在卡片内部，不受影响 */',
       '[data-xwg-grid="1"] > :not([data-xwg-cell="1"]):not(#xwg-debug-box){',
@@ -554,12 +564,15 @@
   //   （X 用运行时生成的原子样式，常带 !important）在级联里压过了我们的样式表规则。
   //   页面表现：5 张图仍按 X 原生"单列纵叠、每张整列宽"堆成 2088px，还把外层框撑高。
   //   唯一能压过任何样式表的是**内联 !important**，所以关键布局属性同时写内联 important。
-  var GRID_INLINE_PROPS = ['display', 'grid-template-columns', 'grid-template-rows', 'grid-auto-rows',
-    'grid-auto-columns', 'grid-auto-flow', 'gap', 'min-width', 'max-width', 'box-sizing', 'min-height',
-    'height', 'max-height', 'overflow', 'transform', 'position', 'z-index'];
+  var GRID_INLINE_PROPS = ['display', 'grid-template-columns', 'grid-template-rows', 'grid-template-areas',
+    'grid-auto-rows', 'grid-auto-columns', 'grid-auto-flow', 'gap', 'min-width', 'max-width', 'box-sizing',
+    'min-height', 'height', 'max-height', 'overflow', 'transform', 'position', 'z-index',
+    'align-items', 'justify-items', 'place-items', 'align-content', 'justify-content'];
   var CELL_INLINE_PROPS = ['position', 'left', 'top', 'right', 'bottom', 'transform', 'opacity',
     'visibility', 'display', 'flex', 'width', 'min-width', 'max-width', 'height', 'min-height',
-    'margin', 'padding', 'box-sizing'];
+    'margin', 'padding', 'box-sizing',
+    'grid-column', 'grid-row', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
+    'grid-area', 'align-self', 'justify-self', 'place-self'];
   function setImp(el, prop, val) {
     try {
       if (el.style.getPropertyValue(prop) === val && el.style.getPropertyPriority(prop) === 'important') return;
@@ -575,6 +588,10 @@
     setImp(container, 'grid-auto-columns', 'auto');
     setImp(container, 'grid-auto-flow', 'row');
     setImp(container, 'gap', cfg.gap + 'px');
+    setImp(container, 'align-items', 'start');
+    setImp(container, 'justify-items', 'stretch');
+    setImp(container, 'align-content', 'start');
+    setImp(container, 'justify-content', 'stretch');
     if (!container.__xwgBaseW) {
       // 宽度：先按 100% 撑满；若父级宽度基准不对，clampGridWidth 会用 px 覆盖（并置 __xwgBaseW）
       setImp(container, 'width', '100%');
@@ -608,6 +625,16 @@
       setImp(c, 'margin', '0');
       setImp(c, 'padding', '0');
       setImp(c, 'box-sizing', 'border-box');
+      setImp(c, 'grid-column', 'auto');
+      setImp(c, 'grid-row', 'auto');
+      setImp(c, 'grid-column-start', 'auto');
+      setImp(c, 'grid-column-end', 'auto');
+      setImp(c, 'grid-row-start', 'auto');
+      setImp(c, 'grid-row-end', 'auto');
+      setImp(c, 'grid-area', 'auto');
+      setImp(c, 'align-self', 'stretch');
+      setImp(c, 'justify-self', 'stretch');
+      setImp(c, 'place-self', 'stretch');
     });
     // 容器里非格子的直接子节点（X 的轮播控件/计数器等）隐藏，规则同 CSS
     try {
@@ -1976,6 +2003,20 @@ function healGiantMinHeight() {
           (e.getAttribute('data-xwg-unclip') ? ' UNCLIP' : '') +
           (e.getAttribute('data-testid') ? ' @' + e.getAttribute('data-testid') : ''));
       }
+      // ★ v1.7.32：格子级网格定位探针（修跨列前的取证）
+      var cellGeo = '';
+      try {
+        var gcels = container.querySelectorAll('[data-xwg-cell="1"]');
+        var gp = [];
+        for (var gi = 0; gi < gcels.length && gi < 5; gi++) {
+          var gcs = window.getComputedStyle(gcels[gi]);
+          var gr = gcels[gi].getBoundingClientRect();
+          gp.push((gi + 1) + ':' + Math.round(gr.width) + 'x' + Math.round(gr.height) +
+            ',gc=' + gcs.gridColumn + ',gr=' + gcs.gridRow +
+            ',sty=' + ((gcels[gi].getAttribute('style') || '-').slice(0, 48)));
+        }
+        cellGeo = ' | cells=' + gp.join(';');
+      } catch (eg) {}
       var rr = root.getBoundingClientRect();
       var head = 'PROBE grid=' + Math.round(gr.top) + '-' + Math.round(gr.bottom) +
         ' h' + Math.round(gr.height) + ' | statTop=' + stTop +
@@ -1983,7 +2024,7 @@ function healGiantMinHeight() {
         ' | art=' + Math.round(rr.top) + '-' + Math.round(rr.bottom) + ' h' + Math.round(rr.height) +
         ' minH=' + (root.style.minHeight || '-') +
         ' | frames=' + ((container.__xwgFrames || []).length) +
-        ' | compCalls=' + (window.__xwgCompCalls || 0);
+        ' | compCalls=' + (window.__xwgCompCalls || 0) + cellGeo;
       // ★ v1.7.17 诊断核心：量"格子真实内容底边 → 统计行顶"= 用户真正看到的空白。
       //   旧探针量的是"容器底 → 统计行顶"，容器底部可能被 min-height 虚高，
       //   导致空白明明在容器内部却报成 0。这是之前一直对不上的原因。
