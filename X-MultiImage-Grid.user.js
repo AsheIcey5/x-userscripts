@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.33
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.33：带现场取证（未宫格/整页被撑宽时在 ?xwgdiag 标题输出 links/分组/卡片/父容器/宽度与异常）。
+// @version      1.7.34
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.34：修"两边功能栏消失"——给 X 原生 6 列媒体网格加 min-width:0 防爆兜底，并输出未宫格时的现场诊断。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
+// @changelog    1.7.34: 修"两边功能栏消失"——X 新版详情页原生 6 列媒体网格(1fr=minmax(auto,1fr))被大图固有宽度撑到视口宽，flex 项不收缩把左右侧栏挤出屏幕。分组一开始就给媒体共同父容器到 article 的每一层加 min-width:0/max-width:100%，原生 grid 轨道改 repeat(6,minmax(0,1fr)) 防爆；同时 1.7.33 的现场取证保留（?xwgdiag 标题输出 links/分组/卡片/父容器/宽度/异常）。1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -93,7 +93,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.33';
+  var SCRIPT_VER = '1.7.34';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -1752,6 +1752,37 @@
     return true; // 单行横排 或 单列纵叠 → 宫格化
   }
 
+  // ★★★ v1.7.34 布局防爆兜底（针对"两边功能栏消失"）：
+  //   X 新版详情页原生媒体网格是 6 列（上 2 格 span3 + 下 3 格 span2），轨道用 1fr=minmax(auto,1fr)，
+  //   格子里是 1200px 固有宽的大图 → 父级 flex 项 min-width:auto 拒绝收缩，整列被撑到视口宽、
+  //   左右侧栏被挤出屏幕。只要脚本还没接管（或某一轮取数异常跳过），就会出现这个症状。
+  //   这里在分组一开始就先给媒体共同父容器及其到 article 的每一层补 min-width:0/max-width:100%，
+  //   若它本身是 grid，再把列轨道最小值改成 0（保留 6 列与 spans，不改变原生 2+3 外观），
+  //   保证任何时刻页面框架都不会被撑爆。
+  function stabilizeMediaHost(links) {
+    if (!links || !links.length) return;
+    var host = links[0].parentElement;
+    while (host && host !== document.body && !links.every(function (a) { return host.contains(a); })) {
+      host = host.parentElement;
+    }
+    if (!host || host === document.body) return;
+    var el = host;
+    for (var i = 0; el && el !== document.body && i < 12; i++, el = el.parentElement) {
+      try {
+        el.style.setProperty('min-width', '0', 'important');
+        el.style.setProperty('max-width', '100%', 'important');
+      } catch (e1) {}
+      if (el.tagName === 'ARTICLE' || el.getAttribute('role') === 'article') break;
+    }
+    try {
+      var hc = window.getComputedStyle(host);
+      if (hc && hc.display && hc.display.indexOf('grid') !== -1) {
+        host.style.setProperty('grid-template-columns', 'repeat(6,minmax(0,1fr))', 'important');
+        host.style.setProperty('grid-template-rows', 'none', 'important');
+      }
+    } catch (e2) {}
+  }
+
   function gridifyInlineMedia() {
     if (!cfg.mediaGrid) { window.__xwgDbg = 'mediaGrid-flag-OFF'; return; }
     var root = $('[data-testid="primaryColumn"]') || $('main') || document.body;
@@ -1787,6 +1818,8 @@
       //   后续推文全部不宫格化，页面留在"图片按原始尺寸铺满、两侧栏被挤出"的半残状态。
       var gtag = 's' + sid.slice(-4);
       try {
+      // 先做防爆兜底（在任何取数/异常之前），保证页面框架不被原生 6 列网格撑宽
+      try { stabilizeMediaHost(groups[sid]); } catch (eSt) {}
       var as = groups[sid];
       // 同一个 photo/N 可能同时在时间线卡片和图片预览里出现，按 href 去重
       var hrefSeen = {}, uniqLinks = [];
