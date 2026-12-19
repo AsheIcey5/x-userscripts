@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.32
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.32：格子复位 grid-column/grid-row/grid-area（修 X 5 图等格子跨列导致每格独占一行、宽/高 567 的巨型图与空白）。
+// @version      1.7.33
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.33：带现场取证（未宫格/整页被撑宽时在 ?xwgdiag 标题输出 links/分组/卡片/父容器/宽度与异常）。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.31: 修复 5 图等推文宫格完全不生效（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
+// @changelog    1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -93,7 +93,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.32';
+  var SCRIPT_VER = '1.7.33';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -1753,11 +1753,14 @@
   }
 
   function gridifyInlineMedia() {
-    if (!cfg.mediaGrid) return;
+    if (!cfg.mediaGrid) { window.__xwgDbg = 'mediaGrid-flag-OFF'; return; }
     var root = $('[data-testid="primaryColumn"]') || $('main') || document.body;
     var links = $$(PHOTO_LINK_SEL, root);
+    window.__xwgDiagLog = [];
     if (links.length < 1) {
       dbgInfo = { groups: 0, applied: 0, detail: ['无 photo 链接'] };
+      window.__xwgDbg = 'noLinks root=' + (root.getAttribute && root.getAttribute('data-testid') || root.tagName) +
+        ' sw/cw=' + (document.documentElement.scrollWidth || 0) + '/' + (document.documentElement.clientWidth || 0);
       debugPanel();
       return;
     }
@@ -1771,10 +1774,18 @@
     });
 
     var groupCount = 0, applied = 0, detail = [];
+    var dlog = [];
+    function ddesc(el) {
+      if (!el) return 'null';
+      var c = (el.getAttribute && el.getAttribute('class')) || '';
+      return (el.tagName || '?').toLowerCase() + (c ? '.' + c.split(/\s+/)[0].slice(0, 18) : '') +
+        (el.getAttribute && el.getAttribute('data-testid') ? '@' + el.getAttribute('data-testid') : '');
+    }
     Object.keys(groups).forEach(function (sid) {
       // v1.7.10：单条推文结构异常（缺父节点、fiber 拿不到等）只跳过这一条，
       //   绝不让异常冒到 forEach 外面 —— 旧版一次报错会中断整轮 gridify，
       //   后续推文全部不宫格化，页面留在"图片按原始尺寸铺满、两侧栏被挤出"的半残状态。
+      var gtag = 's' + sid.slice(-4);
       try {
       var as = groups[sid];
       // 同一个 photo/N 可能同时在时间线卡片和图片预览里出现，按 href 去重
@@ -1785,10 +1796,12 @@
         hrefSeen[h] = 1;
         uniqLinks.push(a);
       });
-      if (uniqLinks.length < 2) return;
+      if (uniqLinks.length < 2) { dlog.push(gtag + ' uniq' + uniqLinks.length); return; }
       groupCount++;
 
       var cards = uniqueCards(uniqLinks.map(function (a) { return inlineCardOf(a); }));
+      dlog.push(gtag + ' a' + as.length + '->u' + uniqLinks.length + ' cards' + cards.length +
+        ' card0=' + ddesc(cards[0]) + ' p=' + ddesc(cards[0] && cards[0].parentElement));
       if (cards.length < 1) return;
 
       // 关键修复：X 详情页对视口外的图做懒渲染，DOM 里只有前几张。
@@ -1844,9 +1857,10 @@
       while (host && !cards.every(function (c) { return c.parentElement === host; })) {
         host = host.parentElement;
       }
-      if (!host || host === document.body) return;
+      if (!host || host === document.body) { dlog.push(gtag + ' host=' + (host ? 'BODY' : 'null')); return; }
       var allCards = cards.concat(extra);
-      if (allCards.length < 2) return;
+      if (allCards.length < 2) { dlog.push(gtag + ' all' + allCards.length); return; }
+      dlog[dlog.length - 1] += ' host=' + ddesc(host) + ' w' + Math.round(host.getBoundingClientRect().width);
 
       // v1.7.1 关键修复：不再因"官方已是网格"而跳过。
       // X 新版官方网格会把超出张数(第7+)用 CSS 藏起来、在末图叠 "+" 折叠——DOM 有节点但看不见。
@@ -1872,10 +1886,12 @@
       }
       } catch (e) {
         detail.push('status ' + sid + ': 异常 ' + (e && e.message ? e.message : e));
+        dlog.push(gtag + ' ERR:' + (e && e.message ? e.message : e));
       }
     });
 
     dbgInfo = { groups: groupCount, applied: applied, detail: detail };
+    window.__xwgDbg = 'links' + links.length + ' grp' + groupCount + ' app' + applied + ' {' + dlog.slice(0, 6).join(' ; ') + '}';
     debugPanel();
     // v1.7.0 临时诊断：仅当 URL 带 ?xwgdiag 时把每组检测写进标题，便于真机无控制台时读取（DOM N/数据 N/补 N）
     try {
@@ -2137,8 +2153,8 @@ function healGiantMinHeight() {
     refreshStyle();
     if (cfg.viewerGrid) setupViewer();
     else teardownViewer();
-    if (cfg.mediaGrid) gridifyInlineMedia();
-    else restoreAllMediaCells();
+    try { if (cfg.mediaGrid) gridifyInlineMedia(); else restoreAllMediaCells(); }
+    catch (eG) { window.__xwgDbg = 'THROW ' + (eG && eG.message); }
     healOverflow();
     healGiantMinHeight();
     // v1.7.12 真机诊断：?xwgdiag 时把最近一次的布局数据写进标题（详情页空白排查用）
@@ -2146,7 +2162,12 @@ function healGiantMinHeight() {
       if (location.search.indexOf('xwgdiag') >= 0) {
         var gs = $$('[data-xwg-grid="1"]');
         var gd = gs.length ? gapProbe(gs[0]) : '|GAP-nogrid n=' + gs.length;
-        document.title = ('XWG v' + SCRIPT_VER + ' DIAG ' + (window.__xwgLayoutDiag || '') + gd).slice(0, 900);
+        var de0 = document.documentElement;
+        var pc0 = $('[data-testid="primaryColumn"]');
+        var pcW = pc0 ? Math.round(pc0.getBoundingClientRect().width) : -1;
+        if (!gs.length) gd += ' sw/cw=' + (de0.scrollWidth || 0) + '/' + (de0.clientWidth || 0) +
+          ' pcW=' + pcW + ' || DBG ' + (window.__xwgDbg || '-');
+        document.title = ('XWG v' + SCRIPT_VER + ' DIAG ' + gd + ' ' + (window.__xwgLayoutDiag || '')).slice(0, 1400);
       }
     } catch (e) {}
     debugPanel();
