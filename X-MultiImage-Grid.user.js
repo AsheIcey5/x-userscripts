@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.30
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.28：修复详情页容器内凭空多出一行（补上 grid-template-rows 复位）；高度补偿全部用"只用尺寸、不用位置"的几何反推，断开 min-height 正反馈。
+// @version      1.7.31
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.31：关键布局属性改内联 !important（压过 X 运行时强样式，修 5 图等不生效/原生纵叠巨图与空白），并支持 React 重写 style 后自动恢复。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.30: 修复主页再次出现的空白（真机 SKIP:w519/599 佐证）。根因是 v1.7.21 为修详情页回归，给 isAspectBox 也加了宽度校验（差>40px 即跳过），结果把主页那个占位框误伤——它宽 519、宫格宽 599 差 80，于是 pb=321.17px 的假空间永远清不掉。宽度差大是正常的：X 的占位框带百分比左右 padding，总宽本就不等于宫格宽。现改用**确定特征**识别占位框：内容区高度(curH−pt−pb)≤2px —— X 用 % padding 撑宽高比、框内只有绝对定位的媒体轨道，内容高恒为 0；含文字的容器内容高必 >0（v1.7.20 回归来源），两者可干净区分。占位框不再受宽度校验约束（内容为 0 的层收窄不可能压塌任何东西），非占位框仍保留该校验。1.7.29: 诊断带版本号。1.7.28: 补 grid-template-rows 复位。1.7.26: 修复 need 少算一整行。1.7.24: slack 必须能由 padding-bottom 解释。1.7.22: 每层跳过原因诊断。1.7.21: 修复详情页回归。1.7.20: 主页宽高比占位框识别。1.7.19: 修复 er 未定义。1.7.18: 修复主页滚动 min-height 正反馈。1.7.15: 负margin+clip-path。
+// @changelog    1.7.31: 修复 5 图等推文宫格完全不生效（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -93,7 +93,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.30';
+  var SCRIPT_VER = '1.7.31';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -525,18 +525,118 @@
     var over = gr.width > base + 2;
     var pinned = container.__xwgBaseW || 0;
     if (!over && !pinned) return;        // 从未溢出也没钉过宽 → 不干预 X 原生布局
-    if (pinned === base) return;         // 已按这个基准钉过，不重复写（防自激）
+    if (pinned === base) {
+      // 已按这个基准钉过；但 forceGridLayout 每轮会把 width 写回 100%，这里重新用 px 压住
+      if (container.style.getPropertyValue('width') !== base + 'px') {
+        container.style.setProperty('width', base + 'px', 'important');
+        container.style.setProperty('max-width', base + 'px', 'important');
+      }
+      return;
+    }
     container.__xwgBaseW = base;
     container.style.setProperty('width', base + 'px', 'important');
     container.style.setProperty('max-width', base + 'px', 'important');
   }
   function unclampGridWidth(container) {
     if (!container || !container.style) return;
-    if (container.__xwgBaseW) {
+    if (container.__xwgBaseW || container.__xwgForcedW) {
       container.style.removeProperty('width');
       container.style.removeProperty('max-width');
       container.__xwgBaseW = 0;
+      container.__xwgForcedW = 0;
     }
+  }
+
+  // ★★★ v1.7.31：X 改用「强优先级样式」覆盖宫格轨道，样式表 !important 压不过它
+  //   真机实测（资料页/主页的 5 图推文）：宫格已打标 data-xwg-grid=1、data-xwg-cols=3，
+  //   但计算值 gtr=518.848px 518.848px 344.902px 344.902px 344.902px、格子宽 519（整列宽），
+  //   说明我们的 repeat(3,1fr) / grid-template-rows:none 完全没生效 —— X 自己的规则
+  //   （X 用运行时生成的原子样式，常带 !important）在级联里压过了我们的样式表规则。
+  //   页面表现：5 张图仍按 X 原生"单列纵叠、每张整列宽"堆成 2088px，还把外层框撑高。
+  //   唯一能压过任何样式表的是**内联 !important**，所以关键布局属性同时写内联 important。
+  var GRID_INLINE_PROPS = ['display', 'grid-template-columns', 'grid-template-rows', 'grid-auto-rows',
+    'grid-auto-columns', 'grid-auto-flow', 'gap', 'min-width', 'max-width', 'box-sizing', 'min-height',
+    'height', 'max-height', 'overflow', 'transform', 'position', 'z-index'];
+  var CELL_INLINE_PROPS = ['position', 'left', 'top', 'right', 'bottom', 'transform', 'opacity',
+    'visibility', 'display', 'flex', 'width', 'min-width', 'max-width', 'height', 'min-height',
+    'margin', 'padding', 'box-sizing'];
+  function setImp(el, prop, val) {
+    try {
+      if (el.style.getPropertyValue(prop) === val && el.style.getPropertyPriority(prop) === 'important') return;
+      el.style.setProperty(prop, val, 'important');
+    } catch (e) {}
+  }
+  function forceGridLayout(container, cards, cols) {
+    if (!container || !cols) return;
+    setImp(container, 'display', 'grid');
+    setImp(container, 'grid-template-columns', 'repeat(' + cols + ',minmax(0,1fr))');
+    setImp(container, 'grid-template-rows', 'none');
+    setImp(container, 'grid-auto-rows', 'auto');
+    setImp(container, 'grid-auto-columns', 'auto');
+    setImp(container, 'grid-auto-flow', 'row');
+    setImp(container, 'gap', cfg.gap + 'px');
+    if (!container.__xwgBaseW) {
+      // 宽度：先按 100% 撑满；若父级宽度基准不对，clampGridWidth 会用 px 覆盖（并置 __xwgBaseW）
+      setImp(container, 'width', '100%');
+      setImp(container, 'max-width', '100%');
+      container.__xwgForcedW = 1;
+    }
+    setImp(container, 'min-width', '0');
+    setImp(container, 'box-sizing', 'border-box');
+    setImp(container, 'min-height', '0');
+    setImp(container, 'height', 'auto');
+    setImp(container, 'max-height', 'none');
+    setImp(container, 'overflow', 'visible');
+    setImp(container, 'transform', 'none');
+    setImp(container, 'position', 'relative');
+    setImp(container, 'z-index', '1');
+    (cards || []).forEach(function (c) {
+      if (!c || !c.style) return;
+      setImp(c, 'position', 'relative');
+      setImp(c, 'left', 'auto'); setImp(c, 'top', 'auto');
+      setImp(c, 'right', 'auto'); setImp(c, 'bottom', 'auto');
+      setImp(c, 'transform', 'none');
+      setImp(c, 'opacity', '1');
+      setImp(c, 'visibility', 'visible');
+      setImp(c, 'display', 'block');
+      setImp(c, 'flex', '0 0 auto');
+      setImp(c, 'width', '100%');
+      setImp(c, 'min-width', '0');
+      setImp(c, 'max-width', '100%');
+      setImp(c, 'height', 'auto');
+      setImp(c, 'min-height', '0');
+      setImp(c, 'margin', '0');
+      setImp(c, 'padding', '0');
+      setImp(c, 'box-sizing', 'border-box');
+    });
+    // 容器里非格子的直接子节点（X 的轮播控件/计数器等）隐藏，规则同 CSS
+    try {
+      var kids = container.children;
+      var hidden = container.__xwgHiddenKids || (container.__xwgHiddenKids = []);
+      for (var i = 0; i < kids.length; i++) {
+        var k = kids[i];
+        if (k.getAttribute('data-xwg-cell') === '1' || (k.id || '') === 'xwg-debug-box') continue;
+        if (hidden.indexOf(k) === -1) hidden.push(k);
+        setImp(k, 'display', 'none');
+      }
+    } catch (e2) {}
+  }
+  function clearForcedLayout(container) {
+    if (!container || !container.style) return;
+    GRID_INLINE_PROPS.forEach(function (p) { try { container.style.removeProperty(p); } catch (e) {} });
+    try {
+      $$('[data-xwg-cell="1"]', container).forEach(function (c) {
+        if (!c.style) return;
+        CELL_INLINE_PROPS.forEach(function (p) { try { c.style.removeProperty(p); } catch (e) {} });
+      });
+    } catch (e2) {}
+    try {
+      (container.__xwgHiddenKids || []).forEach(function (k) {
+        if (k && k.style) k.style.removeProperty('display');
+      });
+    } catch (e3) {}
+    container.__xwgHiddenKids = null;
+    container.__xwgForcedW = 0;
   }
 
   // 统一缩略图：格子是正方形，高度由列宽决定（aspect-ratio 由 CSS 控制），
@@ -548,6 +648,7 @@
     } else {
       grid.removeAttribute('data-xwg-fit');
     }
+    forceGridLayout(grid, cards, cols);
     clampGridWidth(grid);
   }
 
@@ -1392,6 +1493,7 @@
           window.__xwgLayoutDiag += ' || BOX ver=' + SCRIPT_VER + ' ch=' + container.clientHeight +
             ' sh=' + container.scrollHeight +
             ' cssH=' + csG.height + ' mh=' + csG.minHeight +
+            ' gtc=' + (csG.gridTemplateColumns || '-') +
             ' gtr=' + (csG.gridTemplateRows || '-') +
             ' gar=' + (csG.gridAutoRows || '-') +
             ' rows=' + (container.getAttribute('data-xwg-cols') || '?') +
@@ -1461,6 +1563,7 @@
     container.removeAttribute('data-xwg-fit');
     container.style.removeProperty('grid-template-columns');
     container.style.removeProperty('grid-template-rows'); // v1.7.28：行模板也复位
+    clearForcedLayout(container); // v1.7.31：清掉内联 important 强制样式
     unclampGridWidth(container); // 撤销宽度钳制，把元素完璧归赵给 X
     // 去掉卡片标记；新建的补齐卡片直接移除
     $$(':scope > [data-xwg-cell="1"]', container).forEach(function (c) {
