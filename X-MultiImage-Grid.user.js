@@ -2,8 +2,8 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.37
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.37：资料页防爆排查版（加本地实时调试桥，仅 ?xwglive 开启，只连 127.0.0.1）。
+// @version      1.7.38
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.38：资料页防爆排查版（?xwglive 时自动回传整条祖先链的宽度/flex 计算值与可热更新的本地 CSS，只连 127.0.0.1）。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @changelog    1.7.36: 修资料页（全单图、无宫格）左右功能栏消失。根因：v1.7.34 的防爆兜底只给「媒体→article」补 min-width:0，article 以上的主栏/布局层仍是 min-width:auto，单图固有宽度通过 min-content 把主栏顶到 2180；且对单图组也把媒体容器改成 6 列（可能缩小大图）。现整条链补到 body 的 min-width:0（不再写 max-width:100% 以免覆盖 X 的 max-width:600px）、6 列改写只给多图组、新增 stabilizeColumn 对主栏+main 祖先常驻 min-width:0；新增 PROFILE 复现测试（旧 1/7 → 新 7/7）。1.7.35: 修主页左右功能栏再次消失（真机：视口 2138，3 图宫格 3×698+4=2098px，主栏被撑到 2098，侧栏被挤出）。根因：clampGridWidth 把被撑爆的主栏 2098（< 视口 2134）当合法宽度基准并缓存进 __xwgBaseW；healOverflow 兜底宽度又写成 vw-40=2098，死锁。现基准宽度超过 X 主栏上限 600+8 一律跳过，兜底=min(vw-40,600)，并重新钳制历史缓存。1.7.34: 修"两边功能栏消失"——X 新版详情页原生 6 列媒体网格(1fr=minmax(auto,1fr))被大图固有宽度撑到视口宽，flex 项不收缩把左右侧栏挤出屏幕。分组一开始就给媒体共同父容器到 article 的每一层加 min-width:0/max-width:100%，原生 grid 轨道改 repeat(6,minmax(0,1fr)) 防爆；同时 1.7.33 的现场取证保留（?xwgdiag 标题输出 links/分组/卡片/父容器/宽度/异常）。1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
@@ -95,7 +95,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.37';
+  var SCRIPT_VER = '1.7.38';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -2302,7 +2302,7 @@ function healGiantMinHeight() {
 
   /* ============================ 启动 ============================ */
 
-  /* ==== v1.7.37 本地实时调试桥（只有 URL 带 ?xwglive 才启用；只访问 127.0.0.1） ==== */
+  /* ==== v1.7.38 本地实时调试桥（只有 URL 带 ?xwglive 才启用；只访问 127.0.0.1） ==== */
   try {
     window.__xwgApi = {
       run: run, schedule: schedule, cfg: cfg, stabilizeColumn: stabilizeColumn,
@@ -2311,29 +2311,132 @@ function healGiantMinHeight() {
       clampGridWidth: clampGridWidth
     };
   } catch (e) {}
+  function xwgDump() {
+    function ds(el) {
+      if (!el) return 'null';
+      var c = (el.getAttribute && el.getAttribute('class')) || '';
+      return (el.tagName || '?').toLowerCase() + (el.id ? '#' + el.id : '') +
+        (el.getAttribute && el.getAttribute('data-testid') ? '@' + el.getAttribute('data-testid') : '') +
+        (c ? '.' + c.split(/\s+/).slice(0, 2).join('.').slice(0, 44) : '');
+    }
+    function row(el, i) {
+      if (!el) return 'null';
+      try {
+        var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+        return (i !== undefined ? i + ' ' : '') + ds(el) +
+          ' w=' + Math.round(r.width) + ' h=' + Math.round(r.height) + ' @' + Math.round(r.left) + ',' + Math.round(r.top) +
+          ' | disp=' + cs.display + ' flex=' + cs.flexGrow + '/' + cs.flexShrink + '/' + cs.flexBasis +
+          ' dir=' + cs.flexDirection + ' pos=' + cs.position + ' wx=' + cs.width + ' mnw=' + cs.minWidth + ' mxw=' + cs.maxWidth +
+          ' ovx=' + cs.overflowX + ' cols=' + cs.gridTemplateColumns + ' as=' + cs.alignSelf +
+          ' pad=' + cs.padding + ' mar=' + cs.margin +
+          ' | style="' + ((el.getAttribute && el.getAttribute('style')) || '').slice(0, 180) + '"';
+      } catch (e) { return ds(el) + ' ERR ' + e; }
+    }
+    var out = [];
+    try {
+      var de = document.documentElement;
+      out.push('INFO vw=' + window.innerWidth + ' cw=' + de.clientWidth + ' sw=' + de.scrollWidth +
+        ' bodyW=' + Math.round(document.body.getBoundingClientRect().width) +
+        ' dpr=' + window.devicePixelRatio + ' screenW=' + screen.width +
+        ' vv=' + (window.visualViewport ? Math.round(window.visualViewport.width) + '/' + window.visualViewport.scale : '-') +
+        ' title=' + JSON.stringify((document.title || '').slice(0, 120)));
+      var imgs = Array.prototype.slice.call(document.querySelectorAll('img')).map(function (im) {
+        var r = im.getBoundingClientRect(); return { im: im, a: r.width * r.height };
+      }).sort(function (a, b) { return b.a - a.a; });
+      out.push('IMGS n=' + imgs.length);
+      for (var k = 0; k < Math.min(3, imgs.length); k++) {
+        var im = imgs[k].im, ir = im.getBoundingClientRect();
+        out.push('IMG' + k + ' ' + row(im) + ' | nat=' + im.naturalWidth + 'x' + im.naturalHeight +
+          ' src=…' + String(im.currentSrc || im.src || '').slice(-38));
+      }
+      if (imgs.length) {
+        var el = imgs[0].im;
+        for (var i = 0; i < 26 && el; i++, el = el.parentElement) {
+          out.push('A' + row(el, i));
+          if (el === de) break;
+        }
+      }
+      var m = document.querySelector('main, [role="main"]');
+      if (m) {
+        var mel = m;
+        for (var j = 0; j < 8 && mel; j++, mel = mel.parentElement) out.push('M' + row(mel, j));
+        out.push('MAIN-KIDS ' + Array.prototype.slice.call(m.children).map(function (c) { return ds(c) + '=' + Math.round(c.getBoundingClientRect().width); }).join(' | '));
+        var mp = m.parentElement;
+        if (mp) out.push('MAIN-SIBS ' + Array.prototype.slice.call(mp.children).map(function (c) { return ds(c) + '=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height); }).join(' | '));
+      } else out.push('NO-MAIN');
+      var hdr = document.querySelector('header[role="banner"], header');
+      out.push('HDR ' + row(hdr));
+      var side = document.querySelector('[data-testid="sidebarColumn"], aside');
+      out.push('SIDE ' + row(side));
+      var pc = document.querySelector('[data-testid="primaryColumn"]');
+      out.push('PC ' + row(pc));
+      var rr = document.getElementById('react-root');
+      out.push('ROOT ' + row(rr));
+      if (rr) {
+        var chain = rr, ci = 0;
+        while (chain && chain.children.length === 1 && ci < 8) {
+          chain = chain.children[0]; ci++;
+          out.push('RCHAIN' + ci + ' ' + row(chain));
+          if (chain === m) break;
+        }
+      }
+      out.push('TESTIDS ' + Array.prototype.slice.call(document.querySelectorAll('[data-testid]')).slice(0, 80).map(function (e) {
+        var r = e.getBoundingClientRect(); return e.getAttribute('data-testid') + '=' + Math.round(r.width) + 'x' + Math.round(r.height);
+      }).join(','));
+      out.push('DBG ' + (window.__xwgDbg || '-') + ' || DIAG ' + (window.__xwgLayoutDiag || '-'));
+    } catch (e) { out.push('DUMP-ERR ' + (e && e.stack || e)); }
+    return out.join('\n');
+  }
+  function xwgSend(tag, txt) {
+    try {
+      GM_xmlhttpRequest({
+        method: 'POST', url: 'http://127.0.0.1:8899/xwg_result', timeout: 5000,
+        data: '=== ' + tag + ' @' + new Date().toISOString() + ' ===\n' + txt,
+        headers: { 'Content-Type': 'text/plain' }
+      });
+    } catch (e) {}
+  }
   if (location.search.indexOf('xwglive') >= 0) {
     (function liveBridge() {
-      var lastCmd = '';
-      setInterval(function () {
+      var lastState = null, styleEl = null, inFlight = false;
+      function ensureStyle() {
+        styleEl = document.getElementById('xwg-live-css');
+        if (!styleEl) {
+          styleEl = document.createElement('style');
+          styleEl.id = 'xwg-live-css';
+          (document.head || document.documentElement).appendChild(styleEl);
+        }
+      }
+      function tick() {
+        if (inFlight) return;
+        inFlight = true;
         try {
           GM_xmlhttpRequest({
-            method: 'GET', url: 'http://127.0.0.1:8899/xwg_cmd.txt?t=' + Date.now(), timeout: 2500,
+            method: 'GET', url: 'http://127.0.0.1:8899/xwg_state.txt?t=' + Date.now(), timeout: 2000,
             onload: function (r) {
-              var t = String(r.responseText || '').trim();
-              if (!t || t === lastCmd) return;
-              lastCmd = t;
-              var out;
-              try { out = String((new Function('api', 'cfg', 'run', t))(window.__xwgApi, cfg, run)); }
-              catch (e) { out = 'ERR ' + ((e && e.stack) || e); }
-              try { document.title = ('XWGLIVE ' + out).slice(0, 500); } catch (e1) {}
-              try {
-                GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
-                  data: out, headers: { 'Content-Type': 'text/plain' }, timeout: 4000 });
-              } catch (e2) {}
-            }
+              var st = String(r.responseText || '').trim();
+              if (!st || st === lastState) { inFlight = false; return; }
+              lastState = st;
+              GM_xmlhttpRequest({
+                method: 'GET', url: 'http://127.0.0.1:8899/xwg_live.css?t=' + Date.now(), timeout: 2000,
+                onload: function (r2) {
+                  try {
+                    ensureStyle();
+                    styleEl.textContent = String(r2.responseText || '');
+                  } catch (e) {}
+                  inFlight = false;
+                  setTimeout(function () { xwgSend('state=' + st, xwgDump()); }, 400);
+                },
+                onerror: function () { inFlight = false; }
+              });
+            },
+            onerror: function () { inFlight = false; }
           });
-        } catch (e) {}
-      }, 700);
+        } catch (e) { inFlight = false; }
+      }
+      setInterval(tick, 800);
+      setTimeout(function () { tick(); xwgSend('initial', xwgDump()); }, 1800);
+      setTimeout(function () { xwgSend('initial2', xwgDump()); }, 6000);
     })();
   }
 
