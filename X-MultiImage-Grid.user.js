@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.34
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.34：修"两边功能栏消失"——给 X 原生 6 列媒体网格加 min-width:0 防爆兜底，并输出未宫格时的现场诊断。
+// @version      1.7.35
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.35：修主页左右功能栏再次消失——宽度基准/兜底宽度钳到 X 主栏上限 600px（修旧版把 2098px 被撑爆宽度当基准钉死）。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.34: 修"两边功能栏消失"——X 新版详情页原生 6 列媒体网格(1fr=minmax(auto,1fr))被大图固有宽度撑到视口宽，flex 项不收缩把左右侧栏挤出屏幕。分组一开始就给媒体共同父容器到 article 的每一层加 min-width:0/max-width:100%，原生 grid 轨道改 repeat(6,minmax(0,1fr)) 防爆；同时 1.7.33 的现场取证保留（?xwgdiag 标题输出 links/分组/卡片/父容器/宽度/异常）。1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
+// @changelog    1.7.35: 修主页左右功能栏再次消失（真机：视口 2138，3 图宫格 3×698+4=2098px，主栏被撑到 2098，侧栏被挤出）。根因：clampGridWidth 把被撑爆的主栏 2098（< 视口 2134）当合法宽度基准并缓存进 __xwgBaseW；healOverflow 兜底宽度又写成 vw-40=2098，死锁。现基准宽度超过 X 主栏上限 600+8 一律跳过，兜底=min(vw-40,600)，并重新钳制历史缓存。1.7.34: 修"两边功能栏消失"——X 新版详情页原生 6 列媒体网格(1fr=minmax(auto,1fr))被大图固有宽度撑到视口宽，flex 项不收缩把左右侧栏挤出屏幕。分组一开始就给媒体共同父容器到 article 的每一层加 min-width:0/max-width:100%，原生 grid 轨道改 repeat(6,minmax(0,1fr)) 防爆；同时 1.7.33 的现场取证保留（?xwgdiag 标题输出 links/分组/卡片/父容器/宽度/异常）。1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -93,7 +93,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.34';
+  var SCRIPT_VER = '1.7.35';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -513,6 +513,11 @@
   //   修法：从容器往上找第一个"宽度不超过视口"的祖先当作宽度基准，取它的内容宽度（clientWidth 减左右
   //         padding），把容器宽度钉成 px。px 是确定值，1fr 立刻变成 (基准宽 - gap)/列数，循环被断开。
   //         基准宽度变了（窗口缩放 / 侧栏展开）会重算；容器本来不超宽时不动它，避免干扰 X 原生布局。
+  // ★ v1.7.35：X 桌面版主栏固定 600px。祖先一旦宽过 600+8 就是被内容撑爆的
+  //   （2026-12-23 真机主页：3 图宫格被钉成 3×698+4=2098px，主栏被撑到 2098，视口 2138 → 侧栏全被挤出）。
+  //   旧版把它当"合法基准"钉进 __xwgBaseW，刷新后也回不来，还让 healOverflow 每次都"兜底"成 vw-40=2098。
+  //   现在任何超过 X 主栏上限的宽度一律不能当基准，兜底宽度也必须钳到 ≤600。
+  var XWG_MAX_COL = 600;
   function clampGridWidth(container) {
     if (!container || !container.getBoundingClientRect) return;
     var gr = container.getBoundingClientRect();
@@ -524,14 +529,15 @@
       var r = el.getBoundingClientRect();
       if (r.width < 120) continue;
       if (docW && r.width > docW - 4) continue; // 已被撑爆的祖先不能当基准，继续往上找
+      if (r.width > XWG_MAX_COL + 8) continue;  // v1.7.35：超过 X 主栏宽度 → 也是被撑爆的，不能当基准
       var cs = window.getComputedStyle(el);
       var inner = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
       if (inner >= 120) { base = inner; break; }
     }
-    // 找不到合适基准（整条链都被撑爆）→ 用视口宽兜底，先保证不把页面撑破
-    if (!base && docW) base = docW - 40;
+    // 找不到合适基准（整条链都被撑爆）→ 用视口宽兜底，但绝不大于 X 主栏宽度
+    if (!base && docW) base = Math.min(docW - 40, XWG_MAX_COL);
     if (!base) return;
-    base = Math.floor(base);
+    base = Math.min(Math.floor(base), XWG_MAX_COL);
     var over = gr.width > base + 2;
     var pinned = container.__xwgBaseW || 0;
     if (!over && !pinned) return;        // 从未溢出也没钉过宽 → 不干预 X 原生布局
@@ -1998,10 +2004,11 @@ function healGiantMinHeight() {
         g.__xwgBaseW = 0;   // 清掉缓存，强制按当前父宽重算
         clampGridWidth(g);
         if (g.getBoundingClientRect().width > vw - 8) {
-          // 连父级都被撑爆、找不到合法基准 → 直接用视口宽兜底，先保证页面不被撑破
-          g.style.setProperty('width', (vw - 40) + 'px', 'important');
-          g.style.setProperty('max-width', (vw - 40) + 'px', 'important');
-          g.__xwgBaseW = vw - 40;
+          // 连父级都被撑爆、找不到合法基准 → 钳到 X 主栏上限兜底（旧版写 vw-40 会在大屏上钉成 2098px，反而把整页撑死）
+          var fb = Math.min(vw - 40, XWG_MAX_COL);
+          g.style.setProperty('width', fb + 'px', 'important');
+          g.style.setProperty('max-width', fb + 'px', 'important');
+          g.__xwgBaseW = fb;
         }
       });
     }
