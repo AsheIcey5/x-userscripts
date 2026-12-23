@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.0.0
-// @description  把同一条推文的多图改成同屏宫格。只给媒体容器和它的格子写内联样式，不碰 X 三栏布局外壳。
+// @version      2.0.1
+// @description  把同一条推文的多图改成同屏宫格；并用最小内联守卫压住页面里其他扩展把 X 三栏外壳改成单列全宽的问题。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    2.0.0: 从 1.7.x 的 2500 行补丁山精简重写。只保留经过真机验证的核心：按 status id 分组 photo 链接、把媒体容器改成 N 列 grid、复位格子的跨列/跨行、必要时守护左栏显示。删除全部外壳几何干预、宽度钳制、高度补偿、诊断桥、标题诊断、查看器宫格与特性开关。作用域严格限定在媒体容器内，左右功能栏/主栏宽度不再受本脚本影响。
+// @changelog    2.0.1: 2.0.0 把「零外壳干预」当成优点，结果删掉了唯一压住外壳塌陷的守卫，两边功能栏立刻又消失。真机确认外壳塌陷不是本脚本造成（html 上另有 x-original-only / BetterX-media-grid-enabled 等），删掉守卫等于放任它。本版把真机实测过的 1280/256/600/424 三栏几何以「内联 !important + MutationObserver 持续守护」加回（约 30 行），仅在 >=1265px 生效；媒体容器核心算法不变，整体仍保持精简。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -21,14 +21,14 @@
   'use strict';
 
   /* ------------------------------------------------------------------
-   * 设计约束（这次重写的核心，别再加回去）：
-   * 1. 只允许给「媒体容器」和「它的直接子格子」写内联 !important 样式。
-   *    不允许碰 app-frame / grid.grow / col-start-2 / main / aside / 祖先链的宽度、
-   *    max-width、margin、min-width —— 那正是历次「左右功能栏消失 / 整页撑宽」的根源。
-   * 2. 不移动任何 DOM 节点。X 新版媒体容器本来就是 grid，格子是直接子元素，
-   *    复位 grid-template-rows 与格子的 grid placement 就足够形成宫格。
-   * 3. 内联 !important 是为了压过 X 运行时后插入的样式表规则；setImp 幂等，
-   *    值没变就不写，配合 MutationObserver 不会自激。
+   * 设计约束：
+   * 1. 宫格算法只作用于「媒体容器」和「它的直接子格子」，不移动任何 DOM 节点。
+   * 2. 外壳部分只允许 guardShell() 一处，且只写真机实测过的 X 原生几何值
+   *    （1280 / 256 / 600 / 424），不引入任何自适应推算、宽度钳制、高度补偿。
+   *    这些值不是「补丁」：页面里其他扩展会持续把 X 的三栏外壳改成单列全宽，
+   *    不钉回去就必然出现整页撑宽 + 左右功能栏消失。
+   * 3. 全部写入走 setImp（内联 !important，幂等），由 MutationObserver 持续守护，
+   *    能压过后插入的样式表规则，也解决「刷新时可见、随后被运行时隐藏」。
    * ------------------------------------------------------------------ */
 
   var LINK_SEL = 'a[href*="/status/"][href*="/photo/"]';
@@ -123,21 +123,54 @@
     cards.forEach(function (c) { applyProps(c, CELL_PROPS); });
   }
 
-  /* 唯一允许触碰外壳的一段：X 运行时会把第一列的左栏容器动态隐藏（刷新瞬间可见、
-     随后消失），与豆包无关。只写显示相关属性，绝不改宽度/定位/边距。 */
-  function guardLeftNav() {
+  /* 唯一允许触碰外壳的一段。页面里其他扩展会持续把 X 三栏外壳改成单列全宽
+     （app-frame max-width:none、grid.grow 单列、aside 隐藏、左栏容器运行时隐藏），
+     表现为整页撑宽 + 左右功能栏消失。下面全部是 X 原生几何的真机实测值，
+     不做任何自适应推算，仅在 >=1265px 生效。 */
+  function guardShell() {
     if (window.innerWidth < 1265) return;
-    var grid = document.querySelector('div.grid.grow');
-    if (!grid) return;
-    for (var i = 0; i < grid.children.length; i++) {
-      var el = grid.children[i];
-      var cls = el.getAttribute('class') || '';
-      if (/(^|\s)col-start-2(\s|$)/.test(cls)) continue;
-      setImp(el, 'display', 'flex');
-      setImp(el, 'flex-direction', 'column');
-      setImp(el, 'transform', 'none');
-      setImp(el, 'visibility', 'visible');
-      setImp(el, 'opacity', '1');
+    var frame = document.querySelector('div[class~="group/app-frame"][class~="mx-auto"]');
+    if (frame) {
+      setImp(frame, 'width', '100%');
+      setImp(frame, 'max-width', '1280px');
+      setImp(frame, 'margin-left', 'auto');
+      setImp(frame, 'margin-right', 'auto');
+    }
+    var grid = document.querySelector('div[class~="group/app-frame"] div.grid.grow');
+    if (grid) {
+      setImp(grid, 'width', '100%');
+      setImp(grid, 'max-width', '1280px');
+      setImp(grid, 'margin-left', '0');
+      setImp(grid, 'margin-right', '0');
+      setImp(grid, 'grid-template-columns', '256px minmax(0,1fr)');
+    }
+    var col2 = document.querySelector('div[class~="group/app-frame"] div[class~="col-start-2"]');
+    if (col2) {
+      setImp(col2, 'grid-column-start', '2');
+      setImp(col2, 'width', '100%');
+      setImp(col2, 'min-width', '0');
+      setImp(col2, 'grid-template-columns', '600px 424px');
+    }
+    var hdr = document.querySelector('header[role="banner"]');
+    if (hdr) { setImp(hdr, 'display', 'flex'); setImp(hdr, 'flex-direction', 'column'); }
+    var aside = document.querySelector('aside.outline-focus.hidden');
+    if (aside) {
+      setImp(aside, 'display', 'flex');
+      setImp(aside, 'flex-direction', 'column');
+      setImp(aside, 'min-width', '0');
+    }
+    // 第一列左栏：刷新瞬间可见、随后被运行时隐藏，需持续写回
+    if (grid) {
+      for (var i = 0; i < grid.children.length; i++) {
+        var el = grid.children[i];
+        var cls = el.getAttribute('class') || '';
+        if (/(^|\s)col-start-2(\s|$)/.test(cls)) continue;
+        setImp(el, 'display', 'flex');
+        setImp(el, 'flex-direction', 'column');
+        setImp(el, 'transform', 'none');
+        setImp(el, 'visibility', 'visible');
+        setImp(el, 'opacity', '1');
+      }
     }
   }
 
@@ -166,7 +199,7 @@
       done++;
     });
     if (location.search.indexOf('xwgdiag') >= 0) {
-      console.log('[XWG 2.0.0] groups=' + Object.keys(groups).length + ' applied=' + done);
+      console.log('[XWG 2.0.1] groups=' + Object.keys(groups).length + ' applied=' + done);
     }
   }
 
@@ -175,7 +208,7 @@
     if (timer) return;
     timer = setTimeout(function () {
       timer = 0;
-      try { guardLeftNav(); scan(); } catch (e) {}
+      try { guardShell(); scan(); } catch (e) {}
     }, 150);
   }
 
