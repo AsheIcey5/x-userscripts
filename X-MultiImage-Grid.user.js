@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（保留原元素 · 兼容其他脚本）
 // @name:en      X Multi-Image Grid (DOM-safe)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      1.7.41
-// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.41：修复外壳守卫自身造成的左侧大片空白/内容区右偏，把三栏几何精确钉回 1280 居中。
+// @version      1.7.42
+// @description  把 X/Twitter 的横向多图轮播改成同屏宫格。v1.7.42：左栏导航改为内联 !important 持续守护，修「刷新时出现、随后消失」。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    1.7.41: 修 1.7.40 自身引入的左侧大片空白/内容区右偏。真机 p1 dump：外壳 1280 居中了，但 div.grid.grow 塌成 256px（margin 0 512px）、cols=256px 0px，div.col-start-2 也 256px 却内部分 600px 424px 硬溢出，main 600 @962、aside 424 @1562，左边空出 962px。根因两处：(1) 给 grid.grow 写 margin-left/right:auto，使它在 column flex 的交叉轴上变成 fit-content，1fr 退化为 0，容器塌成 256px 并被 auto 边距右推 512px；(2) col-start-2 的 grid-column-start:2 被外部样式压掉，落到第一列 256px，占掉左栏位置。修复：grid.grow 改 width:100% + margin:0 + 256px minmax(0,1fr)；col-start-2 钉 grid-column-start:2 + width:100%；全部加 html:root>body 前缀提高特异性（p4 探针实测：grid.grow 1280 @450 cols=256px 1024px、col-start-2 1024 @706、main 600 @706、aside 424 @1306、主图 519 正常）。另：左侧导航 DOM 确实未渲染（TESTIDS 只有 SearchBox_Search_Input，无 AppTabBar_*），唯一 header 在 x=-451 屏外，属其他扩展/脚本所致，CSS 无法凭空生成 DOM。1.7.40: 真正修复主页/资料页整页变宽、左右功能栏消失、滚动大段空白。根因：1.7.39 的兜底 CSS 只命中 .BetterX-layout-shell / .BetterX-layout-sidebar，但真机 dump 显示 html 上只有 BetterX-media-grid-enabled、祖先链根本没有 .BetterX-layout-shell，规则零命中；X 外壳 div[class~="group/app-frame"].mx-auto 的 max-width 被压成 none、div.grid.grow 与 div.col-start-2 都退化成单列 2180px，主栏占满整屏、左右栏被挤出、单图 2099px 纵叠出巨大空白。现改为只认 X 原生类名，在 >=1265px 视口把外壳钉回 1280 居中、grid.grow 两列(256px + 自适应)、col-start-2 两列(600px 主栏 + 424px 右栏)，并恢复被 .hidden 藏掉的右栏；不依赖任何第三方类名，也不改 X 的 display/flex 骨架（沿用 1.7.39 实测成功的 1280/256/600/424/主图 519 几何）。1.7.39: 修资料页整页变宽/左右功能栏消失（真机数据：BetterX 布局增强在 X 新版资料页走旧版回退，给祖先链加 .BetterX-layout-shell 并把 max-width 写成 none、隐藏 .BetterX-layout-sidebar；实测外壳 2180 宽、main 2181、单图 2099）。现用更高优先级 CSS 将外壳压回 X 原生 1280 居中并恢复右栏显示（实测 1280 居中、左栏 256/主栏 600/右栏 424、主图 519 正常）；仅命中 BetterX 类，无该类时零影响。1.7.36: 修资料页（全单图、无宫格）左右功能栏消失。根因：v1.7.34 的防爆兜底只给「媒体→article」补 min-width:0，article 以上的主栏/布局层仍是 min-width:auto，单图固有宽度通过 min-content 把主栏顶到 2180；且对单图组也把媒体容器改成 6 列（可能缩小大图）。现整条链补到 body 的 min-width:0（不再写 max-width:100% 以免覆盖 X 的 max-width:600px）、6 列改写只给多图组、新增 stabilizeColumn 对主栏+main 祖先常驻 min-width:0；新增 PROFILE 复现测试（旧 1/7 → 新 7/7）。1.7.35: 修主页左右功能栏再次消失（真机：视口 2138，3 图宫格 3×698+4=2098px，主栏被撑到 2098，侧栏被挤出）。根因：clampGridWidth 把被撑爆的主栏 2098（< 视口 2134）当合法宽度基准并缓存进 __xwgBaseW；healOverflow 兜底宽度又写成 vw-40=2098，死锁。现基准宽度超过 X 主栏上限 600+8 一律跳过，兜底=min(vw-40,600)，并重新钳制历史缓存。1.7.34: 修"两边功能栏消失"——X 新版详情页原生 6 列媒体网格(1fr=minmax(auto,1fr))被大图固有宽度撑到视口宽，flex 项不收缩把左右侧栏挤出屏幕。分组一开始就给媒体共同父容器到 article 的每一层加 min-width:0/max-width:100%，原生 grid 轨道改 repeat(6,minmax(0,1fr)) 防爆；同时 1.7.33 的现场取证保留（?xwgdiag 标题输出 links/分组/卡片/父容器/宽度/异常）。1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
+// @changelog    1.7.42: 修左栏导航「刷新瞬间出现、随后消失」。p5 探针（强制 display:flex + 红框）实测左栏 DOM 一直在 div.grid.grow 第一列，主页/探索/通知/…/帖子按钮齐全 —— 推翻此前"DOM 未渲染"的误判；TESTIDS 查不到 AppTabBar_* 只是因为 X 新版左栏不用 data-testid。用户关键线索"刷新时弹出来然后就消失"说明是运行时动态隐藏（React hydration / 后插入的 !important 样式表 / hidden 类），静态样式表规则会被更晚插入的同级规则压过。修复：新增 restoreLeftNav()，在 >=1265px 时对 div.grid.grow 的直接子元素（排除 col-start-2）用 setImp 内联 !important 写回 display:flex / flex-direction:column / transform:none / visibility / opacity，挂到 run()，由既有 MutationObserver(style,class) 持续维持；不写 position/width 以免破坏 sticky 与 grid 列宽。CSS 防线同步去掉粗暴的 position:static / width:256px。1.7.41: 修 1.7.40 自身引入的左侧大片空白/内容区右偏。真机 p1 dump：外壳 1280 居中了，但 div.grid.grow 塌成 256px（margin 0 512px）、cols=256px 0px，div.col-start-2 也 256px 却内部分 600px 424px 硬溢出，main 600 @962、aside 424 @1562，左边空出 962px。根因两处：(1) 给 grid.grow 写 margin-left/right:auto，使它在 column flex 的交叉轴上变成 fit-content，1fr 退化为 0，容器塌成 256px 并被 auto 边距右推 512px；(2) col-start-2 的 grid-column-start:2 被外部样式压掉，落到第一列 256px，占掉左栏位置。修复：grid.grow 改 width:100% + margin:0 + 256px minmax(0,1fr)；col-start-2 钉 grid-column-start:2 + width:100%；全部加 html:root>body 前缀提高特异性（p4 探针实测：grid.grow 1280 @450 cols=256px 1024px、col-start-2 1024 @706、main 600 @706、aside 424 @1306、主图 519 正常）。另：左侧导航 DOM 确实未渲染（TESTIDS 只有 SearchBox_Search_Input，无 AppTabBar_*），唯一 header 在 x=-451 屏外，属其他扩展/脚本所致，CSS 无法凭空生成 DOM。1.7.40: 真正修复主页/资料页整页变宽、左右功能栏消失、滚动大段空白。根因：1.7.39 的兜底 CSS 只命中 .BetterX-layout-shell / .BetterX-layout-sidebar，但真机 dump 显示 html 上只有 BetterX-media-grid-enabled、祖先链根本没有 .BetterX-layout-shell，规则零命中；X 外壳 div[class~="group/app-frame"].mx-auto 的 max-width 被压成 none、div.grid.grow 与 div.col-start-2 都退化成单列 2180px，主栏占满整屏、左右栏被挤出、单图 2099px 纵叠出巨大空白。现改为只认 X 原生类名，在 >=1265px 视口把外壳钉回 1280 居中、grid.grow 两列(256px + 自适应)、col-start-2 两列(600px 主栏 + 424px 右栏)，并恢复被 .hidden 藏掉的右栏；不依赖任何第三方类名，也不改 X 的 display/flex 骨架（沿用 1.7.39 实测成功的 1280/256/600/424/主图 519 几何）。1.7.39: 修资料页整页变宽/左右功能栏消失（真机数据：BetterX 布局增强在 X 新版资料页走旧版回退，给祖先链加 .BetterX-layout-shell 并把 max-width 写成 none、隐藏 .BetterX-layout-sidebar；实测外壳 2180 宽、main 2181、单图 2099）。现用更高优先级 CSS 将外壳压回 X 原生 1280 居中并恢复右栏显示（实测 1280 居中、左栏 256/主栏 600/右栏 424、主图 519 正常）；仅命中 BetterX 类，无该类时零影响。1.7.36: 修资料页（全单图、无宫格）左右功能栏消失。根因：v1.7.34 的防爆兜底只给「媒体→article」补 min-width:0，article 以上的主栏/布局层仍是 min-width:auto，单图固有宽度通过 min-content 把主栏顶到 2180；且对单图组也把媒体容器改成 6 列（可能缩小大图）。现整条链补到 body 的 min-width:0（不再写 max-width:100% 以免覆盖 X 的 max-width:600px）、6 列改写只给多图组、新增 stabilizeColumn 对主栏+main 祖先常驻 min-width:0；新增 PROFILE 复现测试（旧 1/7 → 新 7/7）。1.7.35: 修主页左右功能栏再次消失（真机：视口 2138，3 图宫格 3×698+4=2098px，主栏被撑到 2098，侧栏被挤出）。根因：clampGridWidth 把被撑爆的主栏 2098（< 视口 2134）当合法宽度基准并缓存进 __xwgBaseW；healOverflow 兜底宽度又写成 vw-40=2098，死锁。现基准宽度超过 X 主栏上限 600+8 一律跳过，兜底=min(vw-40,600)，并重新钳制历史缓存。1.7.34: 修"两边功能栏消失"——X 新版详情页原生 6 列媒体网格(1fr=minmax(auto,1fr))被大图固有宽度撑到视口宽，flex 项不收缩把左右侧栏挤出屏幕。分组一开始就给媒体共同父容器到 article 的每一层加 min-width:0/max-width:100%，原生 grid 轨道改 repeat(6,minmax(0,1fr)) 防爆；同时 1.7.33 的现场取证保留（?xwgdiag 标题输出 links/分组/卡片/父容器/宽度/异常）。1.7.33: 现场取证版——当出现整页被撑宽/两边功能栏消失（?xwgdiag 显示 GAP-nogrid）时，在标题输出 links/分组/卡片/父容器/宽度与异常，用于定位新版 X DOM 下未宫格的原因。1.7.32: 格子复位 grid-column/grid-row/grid-area（修 5 图等格子跨列导致每格独占一行、567px 巨型格与空白）。1.7.31: 关键布局属性改内联 !important（真机：已打标 data-xwg-grid=1/cols=3，但计算值仍是 X 原生的 grid-template-rows:518.848px 518.848px 344.902px×3、格子宽 519=整列，5 张图照旧按单列纵叠堆成 2088px，页面出现大段空白/整块巨图）。根因：X 运行时生成的强优先级样式表规则（!important）在级联中压过我们的样式表规则。现改为把关键布局属性（display/grid-template-columns:repeat(N,1fr)/grid-template-rows:none/grid-auto-rows/gap/width/height/overflow/transform 等，以及格子的 position/width/height/margin/padding）同时写**内联 !important**（setProperty 第三参 important），任何样式表都压不过；并处理 React 重写 style 属性后的自动恢复（MutationObserver→run 重新写回）。另新增 X-Override-Test（模拟 X 晚插入的更高优先级 !important 样式 + React 重写 style 属性），旧版 v1.7.30 对照 3/9（rows 仍为 519/519/345/345/345、容器 2081、空白 1370），新版 9/9（3 列、2 行 190×2、容器 383、空白 2）；DUAL 13/13、CONVERGE 9/9 无回归。1.7.30: 修复主页再次空白(占位框识别改内容高=0)。1.7.29: 诊断带版本号。1.7.28: grid-template-rows 复位。1.7.26: need 少算整行。1.7.24: slack 须由 padding-bottom 解释。1.7.21: 修复详情页回归。1.7.18: 修复 min-height 正反馈。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -95,7 +95,7 @@
   var GRID_MARK = 'xwgGridApplied';
   // ★ v1.7.29：诊断里必须带版本号。这一轮我反复把"真机跑的是旧副本"误判成"修复无效"，
   //   根本原因就是标题里没有版本号 —— 读到旧数据也无法分辨。以后一眼可辨。
-  var SCRIPT_VER = '1.7.41';
+  var SCRIPT_VER = '1.7.42';
   var VIEW_MARK = 'xwgViewerGrid';
 
   /* ============================ 工具 ============================ */
@@ -274,6 +274,12 @@
       '   这里用内联级优先级钉回第 2 列并给足 1024px，内部再分 600 主栏 + 424 右栏。 */',
       'html:root>body div[class~="group/app-frame"] div.col-start-2{grid-column-start:2 !important;width:100% !important;min-width:0 !important;grid-template-columns:600px 424px !important;}',
       'html:root>body aside.outline-focus.hidden{display:flex !important;flex-direction:column !important;min-width:0 !important;}',
+      '/* 左栏导航：X 新版资料页/主页下，第一列这个容器会被外部高优先级规则设成 display:none',
+      '   （TESTIDS 里查不到 AppTabBar_* 是因为新版左栏不用 data-testid，不是 DOM 被删了）。',
+      '   p5 探针实测：强制 display 后主页/探索/通知/…/帖子按钮全部回到第一列。',
+      '   用 :not([class~="col-start-2"]) 严格排除主栏容器，绝不碰 600/424 两列几何。 */',
+      'html:root>body div.grid.grow > *:not([class~="col-start-2"]){display:flex !important;flex-direction:column !important;transform:none !important;visibility:visible !important;opacity:1 !important;}',
+      'html:root>body header[role="banner"]{display:flex !important;flex-direction:column !important;}',
       '}',
       '/* 兼容旧版 BetterX 布局回退：若出现这些类，同样压回 1280 并恢复右栏 */',
       'html body .BetterX-layout-shell{width:100% !important;max-width:1280px !important;margin-left:auto !important;margin-right:auto !important;align-items:stretch !important;justify-content:normal !important;}',
@@ -1834,6 +1840,30 @@
     });
   }
 
+  // v1.7.42：左栏导航"刷新瞬间出现、随后被运行时隐藏"的持续守护。
+  //   用户实测：刷新时能看到左栏，几秒后消失 —— 说明不是静态 CSS 隐藏，而是页面加载后
+  //   某个运行时逻辑（React hydration / 后插入的 !important 样式表 / hidden 类）把它压掉。
+  //   样式表规则会被更晚插入的同级 !important 覆盖，所以这里用内联 !important 写回，
+  //   并由既有 MutationObserver(attributes/style,class) → schedule(run) 持续维持。
+  //   setImp 幂等，值没变就不写，避免自激；严格排除 col-start-2，绝不碰 600/424 主栏几何。
+  function restoreLeftNav() {
+    if (window.innerWidth < 1265) return; // 窄屏保持 X 自己的响应式布局
+    var grid = document.querySelector('div.grid.grow');
+    if (!grid) return;
+    var kids = grid.children;
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      if (!el || !el.style) continue;
+      var cls = el.getAttribute('class') || '';
+      if (/(^|\s)col-start-2(\s|$)/.test(cls)) continue;
+      setImp(el, 'display', 'flex');
+      setImp(el, 'flex-direction', 'column');
+      setImp(el, 'transform', 'none');
+      setImp(el, 'visibility', 'visible');
+      setImp(el, 'opacity', '1');
+    }
+  }
+
   function gridifyInlineMedia() {
     if (!cfg.mediaGrid) { window.__xwgDbg = 'mediaGrid-flag-OFF'; return; }
     var root = $('[data-testid="primaryColumn"]') || $('main') || document.body;
@@ -2242,6 +2272,7 @@ function healGiantMinHeight() {
   function run() {
     refreshStyle();
     try { stabilizeColumn(); } catch (eSC) {}
+    try { restoreLeftNav(); } catch (eLN) {}
     if (cfg.viewerGrid) setupViewer();
     else teardownViewer();
     try { if (cfg.mediaGrid) gridifyInlineMedia(); else restoreAllMediaCells(); }
