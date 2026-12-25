@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.1.1
+// @version      2.1.2
 // @description  把同一条推文的多图改成同屏宫格；解除 X 按原生 5 图预留高度的媒体占位框（修互动栏/回复压在图片上）；隐藏残留的「+」覆盖层。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -208,8 +208,21 @@
       var root = host.closest('article, [role="article"]');
       var like = root && $$('button[aria-label*="点赞"]', root)[0];
       var gap = like ? Math.round(like.getBoundingClientRect().top - hr.bottom) : null;
-      postDiag('v=2.1.1\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
+      var chain = [];
+      var p = host.parentElement;
+      for (var ci = 0; p && ci < 5 && p !== document.body; ci++, p = p.parentElement) {
+        try {
+          var pcs = getComputedStyle(p);
+          chain.push(p.tagName + '.' + (p.getAttribute('class') || '').slice(0, 55) +
+            '|h=' + Math.round(p.getBoundingClientRect().height) +
+            '/pb=' + pcs.paddingBottom + '/ar=' + pcs.aspectRatio +
+            '/pos=' + pcs.position + '/ov=' + pcs.overflow +
+            '/txt=' + (p.textContent || '').replace(/\s+/g, '').length);
+        } catch (e) {}
+      }
+      postDiag('v=2.1.2\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
                ' likeGap=' + gap + '\nunclip=' + unclipped.join('\nunclip=') +
+               '\nchain=' + chain.join('\nchain=') +
                '\nplus=' + plus.hits.join('\nplus=') +
                '\ncand=' + plus.cands.slice(0, 8).join('\ncand='));
     }
