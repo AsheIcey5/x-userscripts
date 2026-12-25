@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (clean rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      3.2.0
+// @version      3.2.1
 // @description  把同一条推文的多图改成同屏宫格，并让媒体区按宫格真实高度撑开，互动栏/回复不再压在图片上
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -109,9 +109,15 @@
       imp(a, 'display', 'block');
       imp(a, 'margin', '0');
     }
-    var nodes = a.querySelectorAll('*');
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
+    // 只改「图片本体 + 它到链接层之间的包装祖先」这一条链，
+    // 绝不碰链接层里的其它后代（例如 Click'n'Save 注入的下载按钮、角标、计数等绝对定位覆盖层）
+    var media = a.querySelector('img, video');
+    if (!media) return;
+    var chain = [media];
+    var p = media.parentElement;
+    while (p && p !== a) { chain.push(p); p = p.parentElement; }
+    for (var i = 0; i < chain.length; i++) {
+      var el = chain[i];
       var tag = el.tagName;
       if (tag === 'IMG' || tag === 'VIDEO') {
         imp(el, 'width', '100%');
@@ -133,6 +139,18 @@
         imp(el, 'aspect-ratio', 'auto');
         imp(el, 'padding', '0');
         imp(el, 'margin', '0');
+      }
+    }
+    // 清理旧版本误伤：不在图片链上的后代，若被写过内联 !important 的尺寸属性则还原
+    var bad = ['width', 'height', 'max-width', 'max-height', 'min-width', 'min-height', 'aspect-ratio', 'padding', 'margin'];
+    var all = a.querySelectorAll('*');
+    for (var j = 0; j < all.length; j++) {
+      var n = all[j];
+      if (chain.indexOf(n) !== -1) continue;
+      for (var b = 0; b < bad.length; b++) {
+        try {
+          if (n.style.getPropertyPriority(bad[b]) === 'important') n.style.removeProperty(bad[b]);
+        } catch (e) {}
       }
     }
   }
@@ -231,7 +249,7 @@
         var r = c.getBoundingClientRect();
         return Math.round(r.width) + 'x' + Math.round(r.height);
       });
-      var parts = ['XWG3', 'v=3.2.0', 'n=' + n, 'cols=' + cols,
+      var parts = ['XWG3', 'v=3.2.1', 'n=' + n, 'cols=' + cols,
                    'host=' + Math.round(hb.width) + 'x' + Math.round(hb.height),
                    'cell=' + host.getAttribute('data-xwg-h'), 'gap=' + gap,
                    'cells=' + cells.join(',')];
