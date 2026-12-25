@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.0.1
+// @version      2.0.2
 // @description  把同一条推文的多图改成同屏宫格；并用最小内联守卫压住页面里其他扩展把 X 三栏外壳改成单列全宽的问题。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -14,6 +14,8 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -172,6 +174,46 @@
         setImp(el, 'opacity', '1');
       }
     }
+    // 2.0.2：BetterX 布局增强若走 .BetterX-layout-shell 路径，同样压回 1280 居中
+    var shells = document.querySelectorAll('.BetterX-layout-shell');
+    for (var s = 0; s < shells.length; s++) {
+      setImp(shells[s], 'width', '100%');
+      setImp(shells[s], 'max-width', '1280px');
+      setImp(shells[s], 'margin-left', 'auto');
+      setImp(shells[s], 'margin-right', 'auto');
+    }
+    var bside = document.querySelectorAll('.BetterX-layout-sidebar');
+    for (var b = 0; b < bside.length; b++) {
+      setImp(bside[b], 'display', 'flex');
+      setImp(bside[b], 'flex-direction', 'column');
+      setImp(bside[b], 'min-width', '0');
+    }
+  }
+
+  /* 仅在守卫压不住、主栏仍异常变宽时，被动上报一次几何（本地回环，不弹页面） */
+  var lastDiag = 0;
+  function diagIfBroken() {
+    if (window.innerWidth < 1265) return;
+    var now = Date.now();
+    if (now - lastDiag < 8000) return;
+    var main = document.querySelector('main[data-testid="primaryColumn"], main');
+    if (!main) return;
+    var w = Math.round(main.getBoundingClientRect().width);
+    if (w <= 800) return;
+    lastDiag = now;
+    var parts = ['v=2.0.2', 'mainW=' + w, 'vw=' + window.innerWidth,
+                 'html=' + (document.documentElement.className || '').slice(0, 140)];
+    var sels = ['div[class~="group/app-frame"]', 'div.grid.grow', 'div[class~="col-start-2"]',
+                '.BetterX-layout-shell', 'aside.outline-focus.hidden', 'header[role="banner"]'];
+    for (var i = 0; i < sels.length; i++) {
+      var e = document.querySelector(sels[i]);
+      parts.push(sels[i] + (e ? '=' + Math.round(e.getBoundingClientRect().width) +
+        '/mtw:' + (e.style.maxWidth || '-') + '/gtc:' + (e.style.gridTemplateColumns || '-') : '=NONE'));
+    }
+    try {
+      GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
+        data: parts.join('\n'), timeout: 2000, onload: function () {}, onerror: function () {} });
+    } catch (e) {}
   }
 
   function scan() {
@@ -208,7 +250,7 @@
     if (timer) return;
     timer = setTimeout(function () {
       timer = 0;
-      try { guardShell(); scan(); } catch (e) {}
+      try { guardShell(); diagIfBroken(); scan(); } catch (e) {}
     }, 150);
   }
 
