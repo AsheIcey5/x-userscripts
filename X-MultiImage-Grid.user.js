@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.1.2
+// @version      2.1.3
 // @description  把同一条推文的多图改成同屏宫格；解除 X 按原生 5 图预留高度的媒体占位框（修互动栏/回复压在图片上）；隐藏残留的「+」覆盖层。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -181,10 +181,77 @@
   }
 
   function postDiag(text) {
+    // 本地存储通道：即使回环网络被拦，也能从篡改猴存储里读到诊断
+    try { GM_setValue('xwg_diag', text); } catch (e) {}
     try {
       GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
         data: text, timeout: 2000, onload: function () {}, onerror: function () {} });
     } catch (e) {}
+  }
+
+  /* 几何法解框：从 host 往上走，凡「比宫格还矮」的祖先（含 aspect-ratio / 限高 / 内联定高）
+     就是套在媒体区上的占位框，一律清掉预留高度；碰到包含互动栏或文章边界就停。 */
+  function unclipGeometry(host) {
+    var out = [];
+    var hr = host.getBoundingClientRect();
+    var root = host.closest('article, [role="article"]');
+    var like = root ? $$('button[aria-label*="点赞"], button[aria-label*="Like"]', root)[0] : null;
+    var el = host.parentElement;
+    for (var i = 0; el && i < 10; i++, el = el.parentElement) {
+      if (el === document.body || el === document.documentElement) break;
+      var tag = (el.tagName || '').toLowerCase();
+      if (tag === 'article' || tag === 'main' || tag === 'section' ||
+          tag === 'header' || tag === 'nav' || tag === 'aside') break;
+      if (el.getAttribute('role') === 'article') break;
+      if (FRAME_TID.test(el.getAttribute('data-testid') || '')) break;
+      if (like && el.contains(like)) break;
+      var cs;
+      try { cs = getComputedStyle(el); } catch (e) { continue; }
+      var r = el.getBoundingClientRect();
+      var shortBox = hr.height > 40 && r.height < hr.height - 2;
+      var ar = cs.aspectRatio && cs.aspectRatio !== 'auto';
+      var maxH = cs.maxHeight && cs.maxHeight !== 'none' && cs.maxHeight !== '0px';
+      var fixedInline = /(height|max-height|aspect-ratio)\s*:/i.test(el.getAttribute('style') || '');
+      if (shortBox || ar || maxH || fixedInline) {
+        applyProps(el, UNCLIP_PROPS);
+        var r2 = el.getBoundingClientRect();
+        out.push(el.tagName + '.' + (el.getAttribute('class') || '').slice(0, 50) +
+          '|h=' + Math.round(r.height) + '->' + Math.round(r2.height) +
+          '/ar=' + cs.aspectRatio + '/pb=' + cs.paddingBottom +
+          '/maxH=' + cs.maxHeight + '/ov=' + cs.overflow);
+      }
+    }
+    return out;
+  }
+
+  function sendDiag(host, cols, unclipped, geo, plus) {
+    try {
+      var hr = host.getBoundingClientRect();
+      var root = host.closest('article, [role="article"]');
+      var like = root && $$('button[aria-label*="点赞"], button[aria-label*="Like"]', root)[0];
+      var gap = like ? Math.round(like.getBoundingClientRect().top - hr.bottom) : null;
+      var chain = [];
+      var p = host.parentElement;
+      for (var ci = 0; p && ci < 8 && p !== document.body; ci++, p = p.parentElement) {
+        try {
+          var pcs = getComputedStyle(p);
+          chain.push(p.tagName + '.' + (p.getAttribute('class') || '').slice(0, 48) +
+            '|h=' + Math.round(p.getBoundingClientRect().height) +
+            '/pb=' + pcs.paddingBottom + '/ar=' + pcs.aspectRatio +
+            '/pos=' + pcs.position + '/ov=' + pcs.overflow +
+            '/disp=' + pcs.display + '/txt=' + (p.textContent || '').replace(/\s+/g, '').length);
+        } catch (e) {}
+      }
+      postDiag('v=2.1.3\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
+               ' likeGap=' + gap + ' vw=' + window.innerWidth +
+               '\nunclip=' + unclipped.join('\nunclip=') +
+               '\ngeo=' + geo.join('\ngeo=') +
+               '\nchain=' + chain.join('\nchain=') +
+               '\nplus=' + plus.hits.join('\nplus=') +
+               '\ncand=' + plus.cands.slice(0, 8).join('\ncand='));
+    } catch (e) {
+      postDiag('v=2.1.3\ndiagErr=' + (e && e.message));
+    }
   }
 
   var reportedHosts = new WeakSet();
@@ -196,6 +263,7 @@
     host.setAttribute('data-xwg-cols', String(cols));
     cards.forEach(function (c) { applyProps(c, CELL_PROPS); });
     var unclipped = fixMediaFrame(host);
+    var geo = unclipGeometry(host);
     var plus = hidePlusOverlay(host);
     unclipped.forEach(function (u) {
       var p = hidePlusOverlay(u);
@@ -204,27 +272,10 @@
     });
     if (!reportedHosts.has(host)) {
       reportedHosts.add(host);
-      var hr = host.getBoundingClientRect();
-      var root = host.closest('article, [role="article"]');
-      var like = root && $$('button[aria-label*="点赞"]', root)[0];
-      var gap = like ? Math.round(like.getBoundingClientRect().top - hr.bottom) : null;
-      var chain = [];
-      var p = host.parentElement;
-      for (var ci = 0; p && ci < 5 && p !== document.body; ci++, p = p.parentElement) {
-        try {
-          var pcs = getComputedStyle(p);
-          chain.push(p.tagName + '.' + (p.getAttribute('class') || '').slice(0, 55) +
-            '|h=' + Math.round(p.getBoundingClientRect().height) +
-            '/pb=' + pcs.paddingBottom + '/ar=' + pcs.aspectRatio +
-            '/pos=' + pcs.position + '/ov=' + pcs.overflow +
-            '/txt=' + (p.textContent || '').replace(/\s+/g, '').length);
-        } catch (e) {}
-      }
-      postDiag('v=2.1.2\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
-               ' likeGap=' + gap + '\nunclip=' + unclipped.join('\nunclip=') +
-               '\nchain=' + chain.join('\nchain=') +
-               '\nplus=' + plus.hits.join('\nplus=') +
-               '\ncand=' + plus.cands.slice(0, 8).join('\ncand='));
+      sendDiag(host, cols, unclipped, geo, plus);
+      // 图片懒加载会改变宫格高度：3 秒后再测一次，保证存档的是稳定状态
+      setTimeout(function () { try { sendDiag(host, cols, unclipped, geo, plus); } catch (e) {} }, 3000);
+      setTimeout(function () { try { sendDiag(host, cols, unclipped, geo, plus); } catch (e) {} }, 8000);
     }
   }
 
@@ -332,6 +383,7 @@
     attributeFilter: ['style', 'class']
   });
   window.addEventListener('resize', schedule);
+  window.addEventListener('load', schedule);
   window.addEventListener('popstate', schedule);
   schedule();
 })();
