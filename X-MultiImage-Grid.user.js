@@ -2,8 +2,8 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.0.2
-// @description  把同一条推文的多图改成同屏宫格；并用最小内联守卫压住页面里其他扩展把 X 三栏外壳改成单列全宽的问题。
+// @version      2.0.3
+// @description  把同一条推文的多图改成同屏宫格；隐藏 X 剩余的「+N」覆盖层；并用最小内联守卫压住页面里其他扩展把 X 三栏外壳改成单列全宽的问题。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @changelog    2.0.1: 2.0.0 把「零外壳干预」当成优点，结果删掉了唯一压住外壳塌陷的守卫，两边功能栏立刻又消失。真机确认外壳塌陷不是本脚本造成（html 上另有 x-original-only / BetterX-media-grid-enabled 等），删掉守卫等于放任它。本版把真机实测过的 1280/256/600/424 三栏几何以「内联 !important + MutationObserver 持续守护」加回（约 30 行），仅在 >=1265px 生效；媒体容器核心算法不变，整体仍保持精简。
@@ -115,6 +115,55 @@
     for (var k in props) if (Object.prototype.hasOwnProperty.call(props, k)) setImp(el, k, props[k]);
   }
 
+  function postDiag(text) {
+    try {
+      GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
+        data: text, timeout: 2000, onload: function () {}, onerror: function () {} });
+    } catch (e) {}
+  }
+
+  /* X 原生只显示前 5 张并在第 5 张上叠一个「+」覆盖层；宫格展开全部后它仍在。
+     只隐藏已接管容器内、绝对定位且确认为「+N / 十字加号」的覆盖层，不动图片和链接。 */
+  var reportedPlus = new WeakSet();
+  function hidePlusOverlay(host) {
+    var hits = [], cands = [];
+    var all = $$('[class*="absolute"],[style*="absolute"],[class*="fixed"],[style*="fixed"]', host);
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el.getAttribute) continue;
+      if (el.tagName === 'IMG' || (el.matches && el.matches(LINK_SEL))) continue;
+      var cs;
+      try { cs = getComputedStyle(el); } catch (e) { continue; }
+      if (cs.position !== 'absolute' && cs.position !== 'fixed') continue;
+      var txt = (el.textContent || '').replace(/\s+/g, '');
+      var svg = el.querySelector('svg');
+      var isPlus = /^\+\d*$/.test(txt);
+      if (!isPlus && svg) {
+        var paths = svg.querySelectorAll('path');
+        for (var p = 0; p < paths.length; p++) {
+          var d = paths[p].getAttribute('d') || '';
+          if (d.length < 200 && /(M[^M]*[vh][^M]*M[^M]*[vh]|M[^M]*[VH][^M]*M[^M]*[VH])/i.test(d)) {
+            isPlus = true;
+            break;
+          }
+        }
+      }
+      var tag = el.tagName + '.' + (el.getAttribute('class') || '').slice(0, 80);
+      if (isPlus) {
+        setImp(el, 'display', 'none');
+        hits.push(tag + '|' + txt.slice(0, 20));
+      } else if (svg || txt) {
+        cands.push(tag + '|' + txt.slice(0, 20) + '|svg=' + !!svg);
+      }
+    }
+    if (!reportedPlus.has(host)) {
+      reportedPlus.add(host);
+      postDiag('v=2.0.3\nplus=' + hits.join('\nplus=') +
+               '\ncand=' + cands.slice(0, 10).join('\ncand='));
+    }
+    return hits.length;
+  }
+
   function applyGrid(host, cards, cols) {
     setImp(host, 'display', 'grid');
     setImp(host, 'grid-template-columns', 'repeat(' + cols + ',minmax(0,1fr))');
@@ -123,6 +172,7 @@
     host.setAttribute('data-xwg-grid', '1');
     host.setAttribute('data-xwg-cols', String(cols));
     cards.forEach(function (c) { applyProps(c, CELL_PROPS); });
+    hidePlusOverlay(host);
   }
 
   /* 唯一允许触碰外壳的一段。页面里其他扩展会持续把 X 三栏外壳改成单列全宽
@@ -201,7 +251,7 @@
     var w = Math.round(main.getBoundingClientRect().width);
     if (w <= 800) return;
     lastDiag = now;
-    var parts = ['v=2.0.2', 'mainW=' + w, 'vw=' + window.innerWidth,
+    var parts = ['v=2.0.3', 'mainW=' + w, 'vw=' + window.innerWidth,
                  'html=' + (document.documentElement.className || '').slice(0, 140)];
     var sels = ['div[class~="group/app-frame"]', 'div.grid.grow', 'div[class~="col-start-2"]',
                 '.BetterX-layout-shell', 'aside.outline-focus.hidden', 'header[role="banner"]'];
@@ -210,10 +260,7 @@
       parts.push(sels[i] + (e ? '=' + Math.round(e.getBoundingClientRect().width) +
         '/mtw:' + (e.style.maxWidth || '-') + '/gtc:' + (e.style.gridTemplateColumns || '-') : '=NONE'));
     }
-    try {
-      GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
-        data: parts.join('\n'), timeout: 2000, onload: function () {}, onerror: function () {} });
-    } catch (e) {}
+    postDiag(parts.join('\n'));
   }
 
   function scan() {
@@ -241,7 +288,7 @@
       done++;
     });
     if (location.search.indexOf('xwgdiag') >= 0) {
-      console.log('[XWG 2.0.1] groups=' + Object.keys(groups).length + ' applied=' + done);
+      console.log('[XWG 2.0.3] groups=' + Object.keys(groups).length + ' applied=' + done);
     }
   }
 
