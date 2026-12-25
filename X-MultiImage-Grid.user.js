@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (clean rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      3.0.0
+// @version      3.1.0
 // @description  把同一条推文的多图改成同屏宫格，并让媒体区按宫格真实高度撑开，互动栏/回复不再压在图片上
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -109,11 +109,21 @@
   }
 
   // 只清理「host → 媒体块顶」这一段的限高/占位属性，绝不越界到正文或互动栏所在的层
+  // 关键：X 把真正的图片层放在「绝对定位」轨道里（position:absolute; inset:0），
+  // 外层占位框靠百分比 padding-bottom 撑出预留高度。只清 padding 会让外层塌成 0，
+  // 后续互动栏/回复全部压上来。所以必须同时把这段里的绝对定位层拉回文档流。
   function releaseHeight(host) {
     var block = mediaBlockOf(host);
     var el = host;
     var guard = 0;
     while (el && guard++ < 16) {
+      imp(el, 'position', 'relative');
+      imp(el, 'top', 'auto');
+      imp(el, 'right', 'auto');
+      imp(el, 'bottom', 'auto');
+      imp(el, 'left', 'auto');
+      imp(el, 'transform', 'none');
+      imp(el, 'float', 'none');
       imp(el, 'height', 'auto');
       imp(el, 'min-height', '0');
       imp(el, 'max-height', 'none');
@@ -152,8 +162,7 @@
     }
   }
 
-  // ---------- 4) 诊断：直接写进标签页标题，本机可读（不依赖网络/存储） ----------
-  // 形如 XWG3|v=3.0.0|n=9|cols=3|host=586x1044|gap=-512|blk=div|a0:div:h..:pb..:arA:...
+  // ---------- 4) 诊断：写进标签页标题（始终）；带 #xwgdbg 时另在页面左上角显示详细面板 ----------
   function report(host, cols, n) {
     try {
       var hb = host.getBoundingClientRect();
@@ -161,24 +170,38 @@
       var like = article && ($('button[aria-label*="点赞"]', article) || $('button[aria-label*="Like"]', article));
       var gap = like ? Math.round(like.getBoundingClientRect().top - hb.bottom) : 'NA';
       var block = mediaBlockOf(host);
-      var parts = ['XWG3', 'v=3.0.0', 'n=' + n, 'cols=' + cols,
+      var parts = ['XWG3', 'v=3.1.0', 'n=' + n, 'cols=' + cols,
                    'host=' + Math.round(hb.width) + 'x' + Math.round(hb.height), 'gap=' + gap];
+      var rows = [];
       var el = host, i = 0;
       while (el && el !== document.body && i < 12) {
         var cs = getComputedStyle(el);
         var r = el.getBoundingClientRect();
-        parts.push('a' + i + ':' + el.tagName +
+        var brief = el.tagName +
           (el.getAttribute('data-testid') ? '#' + el.getAttribute('data-testid') : '') +
-          ':h' + Math.round(r.height) +
+          ':h' + Math.round(r.height) + ':top' + Math.round(r.top) +
           ':pb' + Math.round(parseFloat(cs.paddingBottom) || 0) +
           ':ar' + (cs.aspectRatio === 'auto' ? 'A' : 'Y') +
           ':' + cs.position.charAt(0) + cs.overflow.charAt(0) + cs.display.charAt(0) +
-          (el === block ? ':BLK' : ''));
+          (el === block ? ':BLK' : '');
+        parts.push('a' + i + ':' + brief);
+        rows.push('a' + i + ' ' + brief + ' cls=' + (el.getAttribute('class') || '').slice(0, 120) +
+                  ' style=' + (el.getAttribute('style') || '').slice(0, 200));
         if (el === block) break;
         el = el.parentElement;
         i++;
       }
       document.title = parts.join('|');
+      if (location.hash && location.hash.indexOf('xwgdbg') >= 0) {
+        var d = document.getElementById('xwg-dbg');
+        if (!d) {
+          d = document.createElement('pre');
+          d.id = 'xwg-dbg';
+          d.style.cssText = 'position:fixed;left:0;top:0;z-index:999999;margin:0;padding:4px 6px;max-width:100vw;max-height:100vh;overflow:auto;background:#fff;color:#000;font:11px/1.35 monospace;white-space:pre-wrap;opacity:0.97;pointer-events:none';
+          (document.body || document.documentElement).appendChild(d);
+        }
+        d.textContent = 'XWGDBG ' + new Date().toTimeString().slice(0, 8) + '\n' + parts.join(' | ').replace(/\|a/g, '\na') + '\n' + rows.join('\n');
+      }
     } catch (e) {
       document.title = 'XWG3|ERR:' + (e && e.message);
     }
