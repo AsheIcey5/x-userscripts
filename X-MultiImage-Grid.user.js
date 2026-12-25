@@ -2,11 +2,11 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.0.3
-// @description  把同一条推文的多图改成同屏宫格；隐藏 X 剩余的「+N」覆盖层；并用最小内联守卫压住页面里其他扩展把 X 三栏外壳改成单列全宽的问题。
+// @version      2.1.0
+// @description  把同一条推文的多图改成同屏宫格；解除 X 按原生 5 图预留高度的媒体占位框（修互动栏/回复压在图片上）；隐藏残留的「+」覆盖层。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
-// @changelog    2.0.1: 2.0.0 把「零外壳干预」当成优点，结果删掉了唯一压住外壳塌陷的守卫，两边功能栏立刻又消失。真机确认外壳塌陷不是本脚本造成（html 上另有 x-original-only / BetterX-media-grid-enabled 等），删掉守卫等于放任它。本版把真机实测过的 1280/256/600/424 三栏几何以「内联 !important + MutationObserver 持续守护」加回（约 30 行），仅在 >=1265px 生效；媒体容器核心算法不变，整体仍保持精简。
+// @changelog    2.1.0: 精简重写——只做两件事：① 媒体容器改 N 列宫格并解除「纯媒体祖先」的高度预留（padding-bottom 百分比占位框 / aspect-ratio / 限高），让宫格自然撑高、互动栏与回复不再压在图片上；② 隐藏宫格展开后残留的「+N」覆盖层。外壳守卫改为「仅在 main 异常变宽(>800px)时才介入」，正常情况下对 X 三栏零写入。
 // @author       WorkBuddy
 // @license      MIT
 // @match        https://x.com/*
@@ -22,17 +22,6 @@
 (function () {
   'use strict';
 
-  /* ------------------------------------------------------------------
-   * 设计约束：
-   * 1. 宫格算法只作用于「媒体容器」和「它的直接子格子」，不移动任何 DOM 节点。
-   * 2. 外壳部分只允许 guardShell() 一处，且只写真机实测过的 X 原生几何值
-   *    （1280 / 256 / 600 / 424），不引入任何自适应推算、宽度钳制、高度补偿。
-   *    这些值不是「补丁」：页面里其他扩展会持续把 X 的三栏外壳改成单列全宽，
-   *    不钉回去就必然出现整页撑宽 + 左右功能栏消失。
-   * 3. 全部写入走 setImp（内联 !important，幂等），由 MutationObserver 持续守护，
-   *    能压过后插入的样式表规则，也解决「刷新时可见、随后被运行时隐藏」。
-   * ------------------------------------------------------------------ */
-
   var LINK_SEL = 'a[href*="/status/"][href*="/photo/"]';
   var GAP = 4;
   var cfg = {
@@ -44,7 +33,7 @@
     return Array.prototype.slice.call((root || document).querySelectorAll(sel));
   }
 
-  // 唯一的样式写入口：幂等，避免与 MutationObserver 形成无限循环
+  // 唯一样式写入口：内联 !important + 幂等，压过 X 运行时样式表且不 self-loop
   function setImp(el, prop, val) {
     if (!el || !el.style) return;
     try {
@@ -52,6 +41,10 @@
           el.style.getPropertyPriority(prop) === 'important') return;
       el.style.setProperty(prop, val, 'important');
     } catch (e) {}
+  }
+
+  function applyProps(el, props) {
+    for (var k in props) if (Object.prototype.hasOwnProperty.call(props, k)) setImp(el, k, props[k]);
   }
 
   function statusIdOf(a) {
@@ -79,7 +72,11 @@
     return 4;
   }
 
+  // 媒体容器：回到文档流撑高（X 原本可能是 absolute 轨道），复位行轨与跨列
   var CONTAINER_PROPS = {
+    'position': 'relative',
+    'left': 'auto', 'top': 'auto', 'right': 'auto', 'bottom': 'auto',
+    'display': 'grid',
     'grid-template-rows': 'none',
     'grid-auto-rows': 'auto',
     'grid-auto-columns': 'auto',
@@ -88,14 +85,9 @@
     'justify-items': 'stretch',
     'align-content': 'start',
     'justify-content': 'stretch',
-    'width': '100%',
-    'max-width': '100%',
-    'min-width': '0',
-    'height': 'auto',
-    'min-height': '0',
-    'max-height': 'none',
-    'overflow': 'visible',
-    'box-sizing': 'border-box'
+    'width': '100%', 'max-width': '100%', 'min-width': '0',
+    'height': 'auto', 'min-height': '0', 'max-height': 'none',
+    'overflow': 'visible', 'box-sizing': 'border-box'
   };
 
   var CELL_PROPS = {
@@ -111,23 +103,61 @@
     'align-self': 'stretch', 'justify-self': 'stretch'
   };
 
-  function applyProps(el, props) {
-    for (var k in props) if (Object.prototype.hasOwnProperty.call(props, k)) setImp(el, k, props[k]);
+  // X 用「百分比 padding-bottom / aspect-ratio」给媒体区预留原生 5 图的高度；
+  // 宫格变成 3 行后会超出这个框，互动栏和回复就被压在图片上。
+  // 只清「纯媒体框」的预留高度属性，让框由宫格内容自然撑高。
+  var UNCLIP_PROPS = {
+    'padding-top': '0', 'padding-bottom': '0',
+    'aspect-ratio': 'auto',
+    'height': 'auto', 'min-height': '0', 'max-height': 'none',
+    'overflow': 'visible', 'box-sizing': 'border-box',
+    'margin-bottom': '0'
+  };
+  var FRAME_TID = /^(primaryColumn|sidebarColumn|cellInnerDiv|app-bar|appBar|SideNav|sideNav|DMConversation|searchBar|typeahead|peopleNavigation|notifications|topNav|leftNav|rightNav)/;
+
+  function mediaOnly(el, host) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    var tag = (el.tagName || '').toLowerCase();
+    if (tag === 'article' || tag === 'main' || tag === 'section' ||
+        tag === 'header' || tag === 'nav' || tag === 'aside' ||
+        el.getAttribute('role') === 'article') return false;
+    if (FRAME_TID.test(el.getAttribute('data-testid') || '')) return false;
+    var t = (el.textContent || '').replace(/\s+/g, '');
+    var ct = (host.textContent || '').replace(/\s+/g, '');
+    if (t !== ct) return false;
+    var extra = $$('a, button, [role="button"]', el).filter(function (n) { return !host.contains(n); });
+    return extra.length === 0;
   }
 
-  function postDiag(text) {
-    try {
-      GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
-        data: text, timeout: 2000, onload: function () {}, onerror: function () {} });
-    } catch (e) {}
+  function fixMediaFrame(host) {
+    var unclipped = [];
+    var el = host.parentElement;
+    for (var i = 0; el && i < 3; i++, el = el.parentElement) {
+      if (!mediaOnly(el, host)) continue;
+      applyProps(el, UNCLIP_PROPS);
+      unclipped.push(el.tagName + '.' + (el.getAttribute('class') || '').slice(0, 60));
+    }
+    return unclipped;
   }
 
-  /* X 原生只显示前 5 张并在第 5 张上叠一个「+」覆盖层；宫格展开全部后它仍在。
-     只隐藏已接管容器内、绝对定位且确认为「+N / 十字加号」的覆盖层，不动图片和链接。 */
-  var reportedPlus = new WeakSet();
+  /* X 原生只显示前 5 张并在第 5 张上叠「+」覆盖层；宫格展开全部后它仍在。
+     只隐藏已接管容器内、绝对定位且确认为「+N / 十字加号」的覆盖层。 */
+  function isPlus(el) {
+    var txt = (el.textContent || '').replace(/\s+/g, '');
+    if (/^\+\d*$/.test(txt)) return true;
+    var svg = el.querySelector('svg');
+    if (!svg) return false;
+    var paths = svg.querySelectorAll('path');
+    for (var p = 0; p < paths.length; p++) {
+      var d = paths[p].getAttribute('d') || '';
+      if (d.length < 200 && /(M[^M]*[vh][^M]*M[^M]*[vh]|M[^M]*[VH][^M]*M[^M]*[VH])/i.test(d)) return true;
+    }
+    return svg.querySelectorAll('line').length >= 2;
+  }
+
   function hidePlusOverlay(host) {
     var hits = [], cands = [];
-    var all = $$('[class*="absolute"],[style*="absolute"],[class*="fixed"],[style*="fixed"]', host);
+    var all = $$('[class*="absolute"],[style*="absolute"],[class*="fixed"],[style*="fixed"],[class*="inset-0"]', host);
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
       if (!el.getAttribute) continue;
@@ -137,130 +167,98 @@
       if (cs.position !== 'absolute' && cs.position !== 'fixed') continue;
       var txt = (el.textContent || '').replace(/\s+/g, '');
       var svg = el.querySelector('svg');
-      var isPlus = /^\+\d*$/.test(txt);
-      if (!isPlus && svg) {
-        var paths = svg.querySelectorAll('path');
-        for (var p = 0; p < paths.length; p++) {
-          var d = paths[p].getAttribute('d') || '';
-          if (d.length < 200 && /(M[^M]*[vh][^M]*M[^M]*[vh]|M[^M]*[VH][^M]*M[^M]*[VH])/i.test(d)) {
-            isPlus = true;
-            break;
-          }
-        }
-      }
       var tag = el.tagName + '.' + (el.getAttribute('class') || '').slice(0, 80);
-      if (isPlus) {
+      if (isPlus(el)) {
         setImp(el, 'display', 'none');
         hits.push(tag + '|' + txt.slice(0, 20));
       } else if (svg || txt) {
         cands.push(tag + '|' + txt.slice(0, 20) + '|svg=' + !!svg);
       }
     }
-    if (!reportedPlus.has(host)) {
-      reportedPlus.add(host);
-      postDiag('v=2.0.3\nplus=' + hits.join('\nplus=') +
-               '\ncand=' + cands.slice(0, 10).join('\ncand='));
-    }
-    return hits.length;
+    return { hits: hits, cands: cands };
   }
 
+  function postDiag(text) {
+    try {
+      GM_xmlhttpRequest({ method: 'POST', url: 'http://127.0.0.1:8899/xwg_result',
+        data: text, timeout: 2000, onload: function () {}, onerror: function () {} });
+    } catch (e) {}
+  }
+
+  var reportedHosts = new WeakSet();
   function applyGrid(host, cards, cols) {
-    setImp(host, 'display', 'grid');
+    applyProps(host, CONTAINER_PROPS);
     setImp(host, 'grid-template-columns', 'repeat(' + cols + ',minmax(0,1fr))');
     setImp(host, 'gap', GAP + 'px');
-    applyProps(host, CONTAINER_PROPS);
     host.setAttribute('data-xwg-grid', '1');
     host.setAttribute('data-xwg-cols', String(cols));
     cards.forEach(function (c) { applyProps(c, CELL_PROPS); });
-    hidePlusOverlay(host);
+    var unclipped = fixMediaFrame(host);
+    var plus = hidePlusOverlay(host);
+    if (!reportedHosts.has(host)) {
+      reportedHosts.add(host);
+      var hr = host.getBoundingClientRect();
+      var root = host.closest('article, [role="article"]');
+      var like = root && $$('button[aria-label*="点赞"]', root)[0];
+      var gap = like ? Math.round(like.getBoundingClientRect().top - hr.bottom) : null;
+      postDiag('v=2.1.0\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
+               ' likeGap=' + gap + '\nunclip=' + unclipped.join('\nunclip=') +
+               '\nplus=' + plus.hits.join('\nplus=') +
+               '\ncand=' + plus.cands.slice(0, 8).join('\ncand='));
+    }
   }
 
-  /* 唯一允许触碰外壳的一段。页面里其他扩展会持续把 X 三栏外壳改成单列全宽
-     （app-frame max-width:none、grid.grow 单列、aside 隐藏、左栏容器运行时隐藏），
-     表现为整页撑宽 + 左右功能栏消失。下面全部是 X 原生几何的真机实测值，
-     不做任何自适应推算，仅在 >=1265px 生效。 */
+  /* 外壳兜底：正常情况下（main <= 800px）完全不碰 X 三栏；
+     仅当页面被其他扩展拉宽时才把 X 原生 1280/256/600/424 几何压回去。 */
   function guardShell() {
     if (window.innerWidth < 1265) return;
-    var frame = document.querySelector('div[class~="group/app-frame"][class~="mx-auto"]');
-    if (frame) {
-      setImp(frame, 'width', '100%');
-      setImp(frame, 'max-width', '1280px');
-      setImp(frame, 'margin-left', 'auto');
-      setImp(frame, 'margin-right', 'auto');
-    }
-    var grid = document.querySelector('div[class~="group/app-frame"] div.grid.grow');
-    if (grid) {
-      setImp(grid, 'width', '100%');
-      setImp(grid, 'max-width', '1280px');
-      setImp(grid, 'margin-left', '0');
-      setImp(grid, 'margin-right', '0');
-      setImp(grid, 'grid-template-columns', '256px minmax(0,1fr)');
-    }
-    var col2 = document.querySelector('div[class~="group/app-frame"] div[class~="col-start-2"]');
-    if (col2) {
-      setImp(col2, 'grid-column-start', '2');
-      setImp(col2, 'width', '100%');
-      setImp(col2, 'min-width', '0');
-      setImp(col2, 'grid-template-columns', '600px 424px');
-    }
-    var hdr = document.querySelector('header[role="banner"]');
-    if (hdr) { setImp(hdr, 'display', 'flex'); setImp(hdr, 'flex-direction', 'column'); }
-    var aside = document.querySelector('aside.outline-focus.hidden');
-    if (aside) {
-      setImp(aside, 'display', 'flex');
-      setImp(aside, 'flex-direction', 'column');
-      setImp(aside, 'min-width', '0');
-    }
-    // 第一列左栏：刷新瞬间可见、随后被运行时隐藏，需持续写回
-    if (grid) {
-      for (var i = 0; i < grid.children.length; i++) {
-        var el = grid.children[i];
-        var cls = el.getAttribute('class') || '';
-        if (/(^|\s)col-start-2(\s|$)/.test(cls)) continue;
-        setImp(el, 'display', 'flex');
-        setImp(el, 'flex-direction', 'column');
-        setImp(el, 'transform', 'none');
-        setImp(el, 'visibility', 'visible');
-        setImp(el, 'opacity', '1');
+    var main = document.querySelector('main[data-testid="primaryColumn"], main');
+    if (main && Math.round(main.getBoundingClientRect().width) > 800) {
+      var frame = document.querySelector('div[class~="group/app-frame"][class~="mx-auto"]');
+      if (frame) {
+        setImp(frame, 'width', '100%');
+        setImp(frame, 'max-width', '1280px');
+        setImp(frame, 'margin-left', 'auto');
+        setImp(frame, 'margin-right', 'auto');
+      }
+      var grid = document.querySelector('div[class~="group/app-frame"] div.grid.grow');
+      if (grid) {
+        setImp(grid, 'width', '100%');
+        setImp(grid, 'max-width', '1280px');
+        setImp(grid, 'margin-left', '0');
+        setImp(grid, 'margin-right', '0');
+        setImp(grid, 'grid-template-columns', '256px minmax(0,1fr)');
+        for (var i = 0; i < grid.children.length; i++) {
+          var el = grid.children[i];
+          if (/(^|\s)col-start-2(\s|$)/.test(el.getAttribute('class') || '')) continue;
+          setImp(el, 'display', 'flex');
+          setImp(el, 'flex-direction', 'column');
+          setImp(el, 'transform', 'none');
+          setImp(el, 'visibility', 'visible');
+          setImp(el, 'opacity', '1');
+        }
+      }
+      var col2 = document.querySelector('div[class~="group/app-frame"] div[class~="col-start-2"]');
+      if (col2) {
+        setImp(col2, 'grid-column-start', '2');
+        setImp(col2, 'width', '100%');
+        setImp(col2, 'min-width', '0');
+        setImp(col2, 'grid-template-columns', '600px 424px');
+      }
+      var aside = document.querySelector('aside.outline-focus.hidden');
+      if (aside) {
+        setImp(aside, 'display', 'flex');
+        setImp(aside, 'flex-direction', 'column');
+        setImp(aside, 'min-width', '0');
+      }
+      var shells = document.querySelectorAll('.BetterX-layout-shell');
+      for (var s = 0; s < shells.length; s++) {
+        setImp(shells[s], 'width', '100%');
+        setImp(shells[s], 'max-width', '1280px');
+        setImp(shells[s], 'margin-left', 'auto');
+        setImp(shells[s], 'margin-right', 'auto');
       }
     }
-    // 2.0.2：BetterX 布局增强若走 .BetterX-layout-shell 路径，同样压回 1280 居中
-    var shells = document.querySelectorAll('.BetterX-layout-shell');
-    for (var s = 0; s < shells.length; s++) {
-      setImp(shells[s], 'width', '100%');
-      setImp(shells[s], 'max-width', '1280px');
-      setImp(shells[s], 'margin-left', 'auto');
-      setImp(shells[s], 'margin-right', 'auto');
-    }
-    var bside = document.querySelectorAll('.BetterX-layout-sidebar');
-    for (var b = 0; b < bside.length; b++) {
-      setImp(bside[b], 'display', 'flex');
-      setImp(bside[b], 'flex-direction', 'column');
-      setImp(bside[b], 'min-width', '0');
-    }
-  }
-
-  /* 仅在守卫压不住、主栏仍异常变宽时，被动上报一次几何（本地回环，不弹页面） */
-  var lastDiag = 0;
-  function diagIfBroken() {
-    if (window.innerWidth < 1265) return;
-    var now = Date.now();
-    if (now - lastDiag < 8000) return;
-    var main = document.querySelector('main[data-testid="primaryColumn"], main');
-    if (!main) return;
-    var w = Math.round(main.getBoundingClientRect().width);
-    if (w <= 800) return;
-    lastDiag = now;
-    var parts = ['v=2.0.3', 'mainW=' + w, 'vw=' + window.innerWidth,
-                 'html=' + (document.documentElement.className || '').slice(0, 140)];
-    var sels = ['div[class~="group/app-frame"]', 'div.grid.grow', 'div[class~="col-start-2"]',
-                '.BetterX-layout-shell', 'aside.outline-focus.hidden', 'header[role="banner"]'];
-    for (var i = 0; i < sels.length; i++) {
-      var e = document.querySelector(sels[i]);
-      parts.push(sels[i] + (e ? '=' + Math.round(e.getBoundingClientRect().width) +
-        '/mtw:' + (e.style.maxWidth || '-') + '/gtc:' + (e.style.gridTemplateColumns || '-') : '=NONE'));
-    }
-    postDiag(parts.join('\n'));
   }
 
   function scan() {
@@ -270,7 +268,6 @@
       var id = statusIdOf(a);
       if (id) (groups[id] || (groups[id] = [])).push(a);
     });
-    var done = 0;
     Object.keys(groups).forEach(function (id) {
       var links = groups[id];
       if (links.length < 2) return;
@@ -280,16 +277,11 @@
         if (c && seen.indexOf(c) === -1) { seen.push(c); cards.push(c); }
       });
       if (cards.length < 2) return;
-      // 只在所有卡片同属一个直接父容器时接管；否则宁可跳过，也不改错容器
       var host = cards[0].parentElement;
       if (!host || host === document.body) return;
       if (!cards.every(function (c) { return c.parentElement === host; })) return;
       applyGrid(host, cards, colsFor(cards.length));
-      done++;
     });
-    if (location.search.indexOf('xwgdiag') >= 0) {
-      console.log('[XWG 2.0.3] groups=' + Object.keys(groups).length + ' applied=' + done);
-    }
   }
 
   var timer = 0;
@@ -297,7 +289,7 @@
     if (timer) return;
     timer = setTimeout(function () {
       timer = 0;
-      try { guardShell(); diagIfBroken(); scan(); } catch (e) {}
+      try { guardShell(); scan(); } catch (e) {}
     }, 150);
   }
 
