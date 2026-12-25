@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (clean rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      3.1.0
+// @version      3.2.0
 // @description  把同一条推文的多图改成同屏宫格，并让媒体区按宫格真实高度撑开，互动栏/回复不再压在图片上
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -57,28 +57,84 @@
   }
 
   // ---------- 1) 宫格本体 ----------
+  // 网格行高由列宽算出，所有格子统一为正方形（缩略图等比裁切，不再忽大忽小）
   function layoutGrid(host, cards, cols) {
     imp(host, 'display', 'grid');
     imp(host, 'grid-template-columns', 'repeat(' + cols + ',minmax(0,1fr))');
     imp(host, 'grid-auto-flow', 'row');
-    imp(host, 'grid-auto-rows', 'auto');
     imp(host, 'gap', GAP + 'px');
     imp(host, 'position', 'relative');
     imp(host, 'width', '100%');
     imp(host, 'height', 'auto');
     imp(host, 'max-height', 'none');
     imp(host, 'overflow', 'visible');
+    var hostW = host.clientWidth || Math.round(host.getBoundingClientRect().width);
+    if (!hostW) return 0;
+    var cellW = Math.floor((hostW - GAP * (cols - 1)) / cols);
+    var cellH = cellW;
+    imp(host, 'grid-auto-rows', cellH + 'px');
     cards.forEach(function (c) {
       imp(c, 'display', 'block');
       imp(c, 'position', 'relative');
       imp(c, 'width', '100%');
-      imp(c, 'height', 'auto');
+      imp(c, 'height', cellH + 'px');
       imp(c, 'min-width', '0');
+      imp(c, 'min-height', '0');
+      imp(c, 'max-height', 'none');
+      imp(c, 'aspect-ratio', 'auto');
+      imp(c, 'overflow', 'hidden');
+      imp(c, 'border-radius', '10px');
       imp(c, 'margin', '0');
       imp(c, 'grid-column', 'auto');
       imp(c, 'grid-row', 'auto');
+      styleThumb(c);
     });
     host.setAttribute(ATTR, '1');
+    host.setAttribute('data-xwg-h', String(cellH));
+    return cellH;
+  }
+
+  // 让格子内的图片铺满正方形并居中裁切：链接层绝对定位铺满，中间包装层高度 100%，img 用 cover
+  function styleThumb(card) {
+    var a = card.matches && card.matches(PHOTO) ? card : $(PHOTO, card);
+    if (!a) return;
+    if (a !== card) {
+      imp(a, 'position', 'absolute');
+      imp(a, 'top', '0');
+      imp(a, 'right', '0');
+      imp(a, 'bottom', '0');
+      imp(a, 'left', '0');
+      imp(a, 'width', '100%');
+      imp(a, 'height', '100%');
+      imp(a, 'display', 'block');
+      imp(a, 'margin', '0');
+    }
+    var nodes = a.querySelectorAll('*');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var tag = el.tagName;
+      if (tag === 'IMG' || tag === 'VIDEO') {
+        imp(el, 'width', '100%');
+        imp(el, 'height', '100%');
+        imp(el, 'max-width', 'none');
+        imp(el, 'max-height', 'none');
+        imp(el, 'min-width', '0');
+        imp(el, 'min-height', '0');
+        imp(el, 'object-fit', 'cover');
+        imp(el, 'object-position', 'center');
+        imp(el, 'display', 'block');
+      } else if (tag === 'DIV' || tag === 'PICTURE') {
+        imp(el, 'width', '100%');
+        imp(el, 'height', '100%');
+        imp(el, 'max-width', 'none');
+        imp(el, 'max-height', 'none');
+        imp(el, 'min-width', '0');
+        imp(el, 'min-height', '0');
+        imp(el, 'aspect-ratio', 'auto');
+        imp(el, 'padding', '0');
+        imp(el, 'margin', '0');
+      }
+    }
   }
 
   // ---------- 2) 媒体块识别 + 释放占位高度 ----------
@@ -170,8 +226,15 @@
       var like = article && ($('button[aria-label*="点赞"]', article) || $('button[aria-label*="Like"]', article));
       var gap = like ? Math.round(like.getBoundingClientRect().top - hb.bottom) : 'NA';
       var block = mediaBlockOf(host);
-      var parts = ['XWG3', 'v=3.1.0', 'n=' + n, 'cols=' + cols,
-                   'host=' + Math.round(hb.width) + 'x' + Math.round(hb.height), 'gap=' + gap];
+      var cells = $$(PHOTO, host).map(function (a) {
+        var c = cardOf(a);
+        var r = c.getBoundingClientRect();
+        return Math.round(r.width) + 'x' + Math.round(r.height);
+      });
+      var parts = ['XWG3', 'v=3.2.0', 'n=' + n, 'cols=' + cols,
+                   'host=' + Math.round(hb.width) + 'x' + Math.round(hb.height),
+                   'cell=' + host.getAttribute('data-xwg-h'), 'gap=' + gap,
+                   'cells=' + cells.join(',')];
       var rows = [];
       var el = host, i = 0;
       while (el && el !== document.body && i < 12) {
@@ -228,9 +291,13 @@
       if (!host || host === document.body) return;
       for (var k = 0; k < cards.length; k++) if (cards[k].parentElement !== host) return;
       var already = host.getAttribute(ATTR) === '1' && host.style.display === 'grid';
-      if (!already) {
+      var w0 = Math.round(host.getBoundingClientRect().width);
+      var need = !already || host.getAttribute('data-xwg-w') !== String(w0);
+      if (need) {
         var cols = colCount(cards.length);
-        layoutGrid(host, cards, cols);
+        var ch = layoutGrid(host, cards, cols);
+        if (!ch) return;
+        host.setAttribute('data-xwg-w', String(host.clientWidth));
         releaseHeight(host);
         hidePlus(host);
         if (reported.indexOf(host) === -1) {
@@ -239,6 +306,8 @@
           setTimeout(function () { report(host, cols, cards.length); }, 2500);
           setTimeout(function () { report(host, cols, cards.length); }, 6000);
         }
+      } else {
+        cards.forEach(styleThumb);
       }
     });
   }
