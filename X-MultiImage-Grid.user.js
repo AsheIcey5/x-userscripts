@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (minimal rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      2.1.0
+// @version      2.1.1
 // @description  把同一条推文的多图改成同屏宫格；解除 X 按原生 5 图预留高度的媒体占位框（修互动栏/回复压在图片上）；隐藏残留的「+」覆盖层。
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -124,7 +124,9 @@
     if (FRAME_TID.test(el.getAttribute('data-testid') || '')) return false;
     var t = (el.textContent || '').replace(/\s+/g, '');
     var ct = (host.textContent || '').replace(/\s+/g, '');
-    if (t !== ct) return false;
+    var extraTxt = t.replace(ct, '');
+    // 允许占位框里只有「+N」这类计数覆盖层文字，否则不是纯媒体框
+    if (extraTxt && !/^\+?\d*$/.test(extraTxt)) return false;
     var extra = $$('a, button, [role="button"]', el).filter(function (n) { return !host.contains(n); });
     return extra.length === 0;
   }
@@ -195,13 +197,18 @@
     cards.forEach(function (c) { applyProps(c, CELL_PROPS); });
     var unclipped = fixMediaFrame(host);
     var plus = hidePlusOverlay(host);
+    unclipped.forEach(function (u) {
+      var p = hidePlusOverlay(u);
+      plus.hits = plus.hits.concat(p.hits);
+      plus.cands = plus.cands.concat(p.cands);
+    });
     if (!reportedHosts.has(host)) {
       reportedHosts.add(host);
       var hr = host.getBoundingClientRect();
       var root = host.closest('article, [role="article"]');
       var like = root && $$('button[aria-label*="点赞"]', root)[0];
       var gap = like ? Math.round(like.getBoundingClientRect().top - hr.bottom) : null;
-      postDiag('v=2.1.0\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
+      postDiag('v=2.1.1\ncols=' + cols + ' host=' + Math.round(hr.width) + 'x' + Math.round(hr.height) +
                ' likeGap=' + gap + '\nunclip=' + unclipped.join('\nunclip=') +
                '\nplus=' + plus.hits.join('\nplus=') +
                '\ncand=' + plus.cands.slice(0, 8).join('\ncand='));
