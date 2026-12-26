@@ -2,7 +2,7 @@
 // @name         X 多图宫格浏览（精简重写版）
 // @name:en      X Multi-Image Grid (clean rewrite)
 // @namespace    https://greasyfork.org/users/workbuddy
-// @version      3.2.1
+// @version      3.2.2
 // @description  把同一条推文的多图改成同屏宫格，并让媒体区按宫格真实高度撑开，互动栏/回复不再压在图片上
 // @updateURL    https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
 // @downloadURL  https://raw.githubusercontent.com/AsheIcey5/x-userscripts/main/X-MultiImage-Grid.user.js
@@ -236,8 +236,9 @@
     }
   }
 
-  // ---------- 4) 诊断：写进标签页标题（始终）；带 #xwgdbg 时另在页面左上角显示详细面板 ----------
+  // ---------- 4) 诊断：默认完全关闭，不改动标签页标题；仅网址带 #xwgdbg 时显示页面内调试面板 ----------
   function report(host, cols, n) {
+    if (!location.hash || location.hash.indexOf('xwgdbg') < 0) return;
     try {
       var hb = host.getBoundingClientRect();
       var article = host.closest('article, [role="article"]');
@@ -249,7 +250,7 @@
         var r = c.getBoundingClientRect();
         return Math.round(r.width) + 'x' + Math.round(r.height);
       });
-      var parts = ['XWG3', 'v=3.2.1', 'n=' + n, 'cols=' + cols,
+      var parts = ['XWG3', 'v=3.2.2', 'n=' + n, 'cols=' + cols,
                    'host=' + Math.round(hb.width) + 'x' + Math.round(hb.height),
                    'cell=' + host.getAttribute('data-xwg-h'), 'gap=' + gap,
                    'cells=' + cells.join(',')];
@@ -272,8 +273,7 @@
         el = el.parentElement;
         i++;
       }
-      document.title = parts.join('|');
-      if (location.hash && location.hash.indexOf('xwgdbg') >= 0) {
+      {
         var d = document.getElementById('xwg-dbg');
         if (!d) {
           d = document.createElement('pre');
@@ -283,9 +283,7 @@
         }
         d.textContent = 'XWGDBG ' + new Date().toTimeString().slice(0, 8) + '\n' + parts.join(' | ').replace(/\|a/g, '\na') + '\n' + rows.join('\n');
       }
-    } catch (e) {
-      document.title = 'XWG3|ERR:' + (e && e.message);
-    }
+    } catch (e) {}
   }
 
   // ---------- 扫描 ----------
